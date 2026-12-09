@@ -109,3 +109,6 @@ td.good { color:var(--good); } td.bad { color:var(--bad); } td.mid { color:var(-
 .inline h3 { font-size:12px; margin:12px 0 4px; }
 .calc { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--muted,#9aa7b8); }
 .calc input { width:80px; }
+
+#getinbox input { width:64px; }
+[hidden] { display:none !important; }

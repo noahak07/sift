@@ -270,9 +270,27 @@ function pickList(S, f) {
   const set = S.settings, from = new Date(Date.now() + set.minDays * 864e5).toISOString().slice(0, 10), q = norm(f.q || '');
   const list = S.events.filter(e => !isParking(e.name) && e.day >= from && !S.hiddenShows[e.id] && !S.hiddenArtists[artistKey(e.name)] && e.s7 >= set.min7 &&
     (!set.hideBig || e.radar !== 'Big name') && (!set.nosport || !isSports(e.name)) &&
+    (!(f.gmin > 0) || (e.getin != null && e.getin >= f.gmin)) && (!(f.gmax > 0) || (e.getin != null && e.getin <= f.gmax)) &&
     (!f.site || f.site === 'All' || e.site === f.site) && (!q || norm(e.name + ' ' + e.venue + ' ' + e.city).includes(q)));
   const k = f.sort || 'score';
+  if (k === 'getin') return list.sort((a, b) => (a.getin ?? 1e9) - (b.getin ?? 1e9));
   return list.sort(k === 'day' ? (a, b) => a.day.localeCompare(b.day) : (a, b) => (b[k] ?? -1) - (a[k] ?? -1));
+}
+
+// Why shows are left out of the list, so the totals add up to everything DataIQ returned.
+function pickStats(S) {
+  const set = S.settings, from = new Date(Date.now() + set.minDays * 864e5).toISOString().slice(0, 10);
+  const r = { total: S.events.length, parking: 0, hidden: 0, soon: 0, slow: 0, big: 0, sports: 0, shown: 0 };
+  for (const e of S.events) {
+    if (isParking(e.name)) r.parking++;
+    else if (S.hiddenShows[e.id] || S.hiddenArtists[artistKey(e.name)]) r.hidden++;
+    else if (e.day < from) r.soon++;
+    else if (!(e.s7 >= set.min7)) r.slow++;
+    else if (set.hideBig && e.radar === 'Big name') r.big++;
+    else if (set.nosport && isSports(e.name)) r.sports++;
+    else r.shown++;
+  }
+  return r;
 }
 
 // A search link that lands on the right ticket site for a show whose exact page we do not have yet.
@@ -287,6 +305,6 @@ function searchUrl(e) {
   }
 }
 
-const api = { searchUrl, pickList, SITES, SEED_AXS, norm, artistKey, overlap, isParking, isSports, dayOf, siteName, sameEvent, venueKey, tagSites, artistStats, scoreEvent, scoreUpcoming, analyzeSections, secKey, payUpTo, summarizeSales, median, zoneRank };
+const api = { pickStats, searchUrl, pickList, SITES, SEED_AXS, norm, artistKey, overlap, isParking, isSports, dayOf, siteName, sameEvent, venueKey, tagSites, artistStats, scoreEvent, scoreUpcoming, analyzeSections, secKey, payUpTo, summarizeSales, median, zoneRank };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Lib = api;
 })(typeof self !== 'undefined' ? self : this);
