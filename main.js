@@ -7,11 +7,12 @@ const src = require('./sources.js');
 const { ticketmetric } = require('./tm.js');
 const updater = require('./update.js');
 const AI = require('./ai.js');
+const TMAPI = require('./tmapi.js');
 const VERSION = require('./package.json').version;
 
 if (process.env.SIFT_DATA) app.setPath('userData', process.env.SIFT_DATA);
 if (process.env.SIFT_TEST) {
-  app.commandLine.appendSwitch('host-resolver-rules', 'MAP dataiq-mirror.vercel.app 127.0.0.1:8443, MAP app.ticketmetric.io 127.0.0.1:8443, MAP www.vividseats.com 127.0.0.1:8443, MAP api.anthropic.com 127.0.0.1:8443, MAP www.eventim.us 127.0.0.1:8443, MAP www.ticketmaster.com 127.0.0.1:8443');
+  app.commandLine.appendSwitch('host-resolver-rules', 'MAP dataiq-mirror.vercel.app 127.0.0.1:8443, MAP app.ticketmetric.io 127.0.0.1:8443, MAP www.vividseats.com 127.0.0.1:8443, MAP api.anthropic.com 127.0.0.1:8443, MAP app.ticketmaster.com 127.0.0.1:8443, MAP www.eventim.us 127.0.0.1:8443, MAP www.ticketmaster.com 127.0.0.1:8443');
   app.commandLine.appendSwitch('ignore-certificate-errors');
 }
 if (!app.requestSingleInstanceLock()) { app.quit(); }
@@ -28,7 +29,7 @@ const DEFAULTS = {
 const NUMERIC = ['fee', 'cushion', 'minDays', 'min7', 'bigName', 'deepCount', 'salesCount', 'autoPull', 'linkCount', 'aiDaily', 'everyHours'];
 const BOOLEAN = ['aiOn', 'hideBig', 'nosport', 'startWithWindows', 'notify'];
 
-let S = { urlChecks: {}, aiVivid: {}, ai: { day: '', n: 0, found: 0, searches: 0 }, settings: { ...DEFAULTS }, events: [], upcoming: [], details: {}, known: [], venueSites: {}, hiddenArtists: {}, hiddenShows: {}, watch: {}, faces: {}, lastScan: null };
+let S = { urlChecks: {}, aiVivid: {}, ai: { day: '', n: 0, found: 0, searches: 0 }, tmapi: { day: '', n: 0, found: 0 }, settings: { ...DEFAULTS }, events: [], upcoming: [], details: {}, known: [], venueSites: {}, hiddenArtists: {}, hiddenShows: {}, watch: {}, faces: {}, lastScan: null };
 const rt = { active: false, text: '', pct: 0, sources: {}, accounts: { dataiq: 'unknown', tm: 'unknown' }, error: '', busy: {}, tick: 0 };
 const run = { stop: false, tmWin: null, wins: [] };
 let win = null, tray = null, quitting = false, artists = new Map();
@@ -48,7 +49,7 @@ function loadState() {
   let o = {};
   try { o = JSON.parse(fs.readFileSync(stateFile(), 'utf8')); } catch { /* first run */ }
   S = { ...S, ...o };
-  S.urlChecks = S.urlChecks || {}; S.aiVivid = S.aiVivid || {}; S.ai = S.ai || { day: '', n: 0, found: 0, searches: 0 };
+  S.urlChecks = S.urlChecks || {}; S.aiVivid = S.aiVivid || {}; S.ai = S.ai || { day: '', n: 0, found: 0, searches: 0 }; S.tmapi = S.tmapi || { day: '', n: 0, found: 0 };
   S.settings = { ...DEFAULTS, ...(o.settings || {}), lists: { ...DEFAULTS.lists, ...((o.settings || {}).lists || {}) } };
   // One-time move from the old small limits to "every show" (0).
   // Drop guessed Ticketmaster pages saved by older versions: ids starting with Z are not real page addresses (they give a 404).
@@ -143,7 +144,7 @@ function writeCreds(o) {
   savedCache = null;
 }
 let savedCache = null;
-const savedNames = () => { if (!savedCache) { const c = readCreds(); savedCache = { dataiq: (c.dataiq && c.dataiq.u) || '', tm: (c.tm && c.tm.u) || '', anthropic: c.anthropic ? 'API key' : '' }; } return savedCache; };
+const savedNames = () => { if (!savedCache) { const c = readCreds(); savedCache = { dataiq: (c.dataiq && c.dataiq.u) || '', tm: (c.tm && c.tm.u) || '', anthropic: c.anthropic ? 'API key' : '', tmapi: c.tmapi ? 'API key' : '' }; } return savedCache; };
 
 // Fills in the site's own sign-in form inside the page, the way a person would. Runs in the page, so the password never goes anywhere else.
 async function fillLogin(u, p) {
@@ -455,7 +456,8 @@ async function pageTitle(url) {
 const bg = { checking: false, asking: false, errorUntil: 0, notified: false };
 async function verifyTick() {
   if (bg.checking || quitting) return;
-  const e = picks().find(x => HEX.test(x.tmId || '') && !x.tmBad && x.url && x.siteHow === 'id' && !(S.urlChecks[x.tmId] && Date.now() - S.urlChecks[x.tmId].at < 36e5 * 72));
+  const hasKey = savedNames().tmapi; // with a Ticketmaster key, the API gets the first look and the page title is the second check
+  const e = picks().find(x => HEX.test(x.tmId || '') && !x.tmBad && x.url && x.siteHow === 'id' && (!hasKey || (S.details[x.id] && S.details[x.id].tmapiTried)) && !(S.urlChecks[x.tmId] && Date.now() - S.urlChecks[x.tmId].at < 36e5 * 72));
   if (!e) return;
   bg.checking = true;
   try {
@@ -504,6 +506,46 @@ async function askTick() {
   } finally { bg.asking = false; }
 }
 setInterval(verifyTick, 2500);
+// Ticketmaster's free API: exact pages for Ticketmaster shows, and a check that DataIQ's Ticketmaster ids point at the right show.
+const tmDay = () => { const t = new Date().toISOString().slice(0, 10); if (S.tmapi.day !== t) S.tmapi = { day: t, n: 0, found: 0 }; return S.tmapi; };
+let tmBusy = false, tmPause = 0, tmNote = false;
+async function tmapiTick() {
+  if (tmBusy || quitting || Date.now() < tmPause) return;
+  const key = (readCreds().tmapi || {}).p;
+  if (!key) return;
+  const st = tmDay();
+  if (st.n >= 4700) { if (!tmNote) { tmNote = true; source('Ticketmaster API', 'ok', `Paused for today: ${st.n} calls used`); } return; }
+  tmNote = false;
+  const recent = id => { const d = S.details[id]; return d && d.tmapiTried && Date.now() - d.tmapiTried < 36e5 * 24 * 14; };
+  const e = picks().find(x => !recent(x.id) && !(x.url && !x.urlFallback && x.siteHow !== 'id' && x.siteHow !== 'venue'));
+  if (!e) { source('Ticketmaster API', 'ok', `Nothing left to check (${st.found} pages found today)`); return; }
+  tmBusy = true;
+  const id = e.id, hadHex = HEX.test(e.tmId || '') && !!e.url && e.siteHow === 'id';
+  try {
+    const counter = { n: 0 };
+    const r = await TMAPI.lookup(key, e, (u, o) => require('electron').net.fetch(u, o), counter);
+    st.n += counter.n;
+    const cur = S.events.find(x => x.id === id) || e;
+    const d = (S.details[id] = S.details[id] || {}); d.tmapiTried = Date.now();
+    if (r && r.url) {
+      st.found++;
+      if (hadHex && !r.url.includes(cur.tmId)) { S.urlChecks[cur.tmId] = { ok: false, at: Date.now() }; cur.tmBad = true; log('wrong ticketmaster page (api)', cur.name, '|', cur.day, '|', r.url); }
+      else if (hadHex) S.urlChecks[cur.tmId] = { ok: true, at: Date.now() };
+      cur.url = r.url; cur.urlFallback = false; cur.site = L.siteName(new URL(r.url).hostname); if (cur.site === 'Other') cur.site = 'Ticketmaster'; cur.siteHow = 'confirmed';
+      mergeKnown([{ name: cur.name, venue: cur.venue, city: cur.city, day: cur.day, site: cur.site, url: cur.url }]);
+      push();
+    }
+    source('Ticketmaster API', 'ok', `${st.n} calls today, ${st.found} pages found`);
+    save();
+  } catch (x) {
+    log('tm api error', x.status || '', x.message);
+    if (x.status === 401 || x.status === 403) { tmPause = Date.now() + 36e5; source('Ticketmaster API', 'bad', 'The key was rejected. Check it in Settings.'); }
+    else if (x.status === 429) { tmPause = Date.now() + 60e3; source('Ticketmaster API', 'ok', 'Busy, waiting a minute…'); }
+    else { tmPause = Date.now() + 2 * 60e3; source('Ticketmaster API', 'bad', x.message.slice(0, 120)); }
+  } finally { tmBusy = false; }
+}
+setInterval(tmapiTick, 700);
+
 setInterval(askTick, 7000);
 
 // "Find primary": look up just this show's ticket page on TicketMetric.
@@ -586,6 +628,13 @@ const actions = {
     try { const c = readCreds(); c.anthropic = { u: 'API key', p: key }; writeCreds(c); } catch (e) { return e.message; }
     savedCache = null; bg.notified = false; bg.errorUntil = 0; push(); return 'ok';
   },
+  saveTmKey: key => {
+    key = String(key || '').trim();
+    if (!/^[A-Za-z0-9]{24,40}$/.test(key)) return 'That does not look like a Ticketmaster API key (the Consumer Key, about 32 letters and numbers).';
+    try { const c = readCreds(); c.tmapi = { u: 'API key', p: key }; writeCreds(c); } catch (e) { return e.message; }
+    savedCache = null; tmPause = 0; push(); return 'ok';
+  },
+  forgetTmKey: () => { try { const c = readCreds(); delete c.tmapi; writeCreds(c); } catch { /* nothing saved */ } savedCache = null; push(); },
   forgetAiKey: () => { try { const c = readCreds(); delete c.anthropic; writeCreds(c); } catch { /* nothing saved */ } savedCache = null; push(); },
   scan: () => { scan(false); },
   stop: () => { run.stop = true; prog('Stopping…'); for (const x of [run.tmWin, ...run.wins]) if (x && !x.isDestroyed()) x.webContents.executeJavaScript('window.__siftStop = true').catch(() => {}); },

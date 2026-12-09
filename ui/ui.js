@@ -194,6 +194,9 @@ function settingsHtml() {
   return `<div class="dialog"><div class="dhead"><h2>Settings</h2><button data-act="closeSettings">Done</button></div>
     <h3>Accounts</h3>${acct('dataiq', 'DataIQ')}${acct('tm', 'TicketMetric')}
     <p class="hint">Signing in with the button opens the site's own page. Saving a login is optional and only lets Sift sign back in for you.</p>
+    <h3>Ticketmaster API (free)</h3>
+    <div class="field"><span>Ticketmaster API key<small>${sv.tmapi ? 'Saved on this PC, encrypted by Windows. Sift is checking Ticketmaster pages in the background.' : 'Free from developer.ticketmaster.com. Paste the Consumer Key only. It finds the exact Ticketmaster page for each show and fixes wrong ones. Up to about 4,700 lookups a day.'}${ui.loginMsg && ui.loginMsg.tmapi ? '<br><b style="color:var(--warn,#fbbf24)">' + esc(ui.loginMsg.tmapi) + '</b>' : ''}</small></span>
+    ${sv.tmapi ? '<span class="acct"><button data-act="forgetTmKey">Forget key</button></span>' : '<span class="acct"><input id="tk" type="password" placeholder="Consumer Key" autocomplete="off" spellcheck="false" style="width:200px"><button data-act="saveTmKey">Save</button></span>'}</div>
     <h3>AI helper</h3>
     <div class="field"><span>Find missing ticket pages<small>Keeps working in the background. When the normal lookup finds nothing, Claude searches the web for the real ticket page and the Vivid page. Pages are only kept if the date matches and the page loads. Uses your Claude API key and is billed to you by Anthropic: about a cent per web search, so a few cents per show.</small></span><input type="checkbox" data-set="aiOn" ${s.aiOn ? 'checked' : ''}></div>
     <div class="field"><span>Claude API key<small>${sv.anthropic ? 'Saved on this PC, encrypted by Windows.' : 'Create one at console.anthropic.com. It starts with sk-ant-'}${ui.loginMsg && ui.loginMsg.anthropic ? '<br><b style="color:var(--warn,#fbbf24)">' + esc(ui.loginMsg.anthropic) + '</b>' : ''}</small></span>
@@ -317,6 +320,8 @@ document.addEventListener('click', async e => {
       $('#modal').innerHTML = settingsHtml(); return render();
     }
     case 'saveAiKey': { const k = $('#ak'); const r = await call('saveAiKey', k && k.value); if (k) k.value = ''; ui.loginMsg = r === 'ok' ? {} : { anthropic: r }; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); $('#modal').innerHTML = settingsHtml(); return render(); }
+    case 'saveTmKey': { const k = $('#tk'); const r = await call('saveTmKey', k && k.value); if (k) k.value = ''; ui.loginMsg = r === 'ok' ? {} : { tmapi: r }; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); $('#modal').innerHTML = settingsHtml(); return render(); }
+    case 'forgetTmKey': ui.loginMsg = {}; await call('forgetTmKey'); $('#modal').innerHTML = settingsHtml(); return render();
     case 'forgetAiKey': ui.loginMsg = {}; await call('forgetAiKey'); $('#modal').innerHTML = settingsHtml(); return render();
     case 'more': ui.limit += 40; return render();
     case 'toggleSales': ui.salesOpen[id] = !ui.salesOpen[id]; return render();

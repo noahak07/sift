@@ -1,5 +1,5 @@
 {
- "version": "1.0.11",
+ "version": "1.0.12",
  "files": [
   {
    "path": "ai.js",
@@ -19,11 +19,11 @@
   },
   {
    "path": "main.js",
-   "sha256": "e7add88f883dc52b307b2d4771bc4b7ca0763c07c3dd825925d3d33d768596d7"
+   "sha256": "3f13dd1d4431f4d0b047e8ba3b75a28ff1f4a9cd461c36ec88c94466e6007f23"
   },
   {
    "path": "package.json",
-   "sha256": "bffa7d9baa513894a39fd40022bcf71641eea5ba3ea381aa370ace644a6b648f"
+   "sha256": "1aea435385ccd282abfca5ebafb51a24e56bab4d2389c54a41e06c2dcfd8ca76"
   },
   {
    "path": "preload.js",
@@ -36,6 +36,10 @@
   {
    "path": "tm.js",
    "sha256": "612f2aa37778ea3a3b975453eb1c66c1273fdcb94bc92b97d2199ddf4d6bb984"
+  },
+  {
+   "path": "tmapi.js",
+   "sha256": "239bdf69920aeee29bad91a2cae5c5c29ba386b978b1f7c17fff22033dd4e42a"
   },
   {
    "path": "update.js",
@@ -51,7 +55,7 @@
   },
   {
    "path": "ui/ui.js",
-   "sha256": "15db99a164706cd3514b85c4a59b52ffa459e9cd3fb65bba42acdc5b6a1d42dd"
+   "sha256": "339b6b2bf038ac20511fb865c85c6049e5d1e6270afef12b58cc577e9d06e0b2"
   }
  ]
 }
