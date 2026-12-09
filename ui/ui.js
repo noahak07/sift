@@ -74,7 +74,7 @@ function siteButtons(e) {
   if (link) out.push(logoBtn(site || 'Ticket page', link, 'Open the ' + (site || 'ticket') + ' page'));
   else out.push(logoBtn(site || 'Web', L.searchUrl(e), 'Search for this show on ' + (site || 'Google') + ' (exact page not found yet)', true));
   if (!link) out.push(`<button data-act="find" ${S.runtime.busy[e.id] ? 'disabled' : ''} title="Looks this show up on TicketMetric to find its real ticket page">${S.runtime.busy[e.id] === 'find' ? 'Looking…' : 'Find primary'}</button>`);
-  if (e.vsId) out.push(logoBtn('Vivid', 'https://www.vividseats.com/tickets/production/' + encodeURIComponent(e.vsId), 'Open on Vivid Seats'));
+  if (e.vsId) out.push(logoBtn('Vivid', 'https://www.vividseats.com/tickets/production/' + encodeURIComponent(e.vsId), e.vsHow === 'ai' ? 'Open on Vivid Seats (found by the AI helper)' : 'Open on Vivid Seats'));
   if (e.site === 'SeatGeek' && https(d.seatgeek)) out.push(logoBtn('SeatGeek', d.seatgeek, 'Open on SeatGeek'));
   return out.join('');
 }
@@ -90,7 +90,7 @@ function pickCard(e) {
   return `<article class="card" data-id="${esc(e.id)}">
     <div class="scorebox"><div class="ring ${cls}" style="--p:${e.score}"><span>${e.score}</span></div><span class="tier">${label}</span></div>
     <div class="body">
-      <div class="title">${esc(e.name)}<span class="tag site">${esc(e.site)}${e.siteHow === 'venue' ? ' (guess)' : ''}</span><span class="tag">${esc(e.radar)}</span>${e.isNew ? '<span class="tag new">NEW</span>' : ''}${S.watch[e.id] ? '<span class="tag warn">★ saved</span>' : ''}</div>
+      <div class="title">${esc(e.name)}<span class="tag site">${esc(e.site)}${e.siteHow === 'venue' ? ' (guess)' : e.siteHow === 'ai' ? ' (AI found)' : ''}</span><span class="tag">${esc(e.radar)}</span>${e.isNew ? '<span class="tag new">NEW</span>' : ''}${S.watch[e.id] ? '<span class="tag warn">★ saved</span>' : ''}</div>
       <div class="meta">${esc(e.venue)} · ${esc(e.city)}${e.state ? ', ' + esc(e.state) : ''} · ${esc(fmtDay(e.day))} · in ${daysAway(e.day)} days${e.cap ? ' · holds ' + num(e.cap) : ''}</div>
       ${soldStrip(e)}
       <div class="stats">
@@ -194,6 +194,11 @@ function settingsHtml() {
   return `<div class="dialog"><div class="dhead"><h2>Settings</h2><button data-act="closeSettings">Done</button></div>
     <h3>Accounts</h3>${acct('dataiq', 'DataIQ')}${acct('tm', 'TicketMetric')}
     <p class="hint">Signing in with the button opens the site's own page. Saving a login is optional and only lets Sift sign back in for you.</p>
+    <h3>AI helper</h3>
+    <div class="field"><span>Find missing ticket pages<small>Keeps working in the background. When the normal lookup finds nothing, Claude searches the web for the real ticket page and the Vivid page. Pages are only kept if the date matches and the page loads. Uses your Claude API key and is billed to you by Anthropic: about a cent per web search, so a few cents per show.</small></span><input type="checkbox" data-set="aiOn" ${s.aiOn ? 'checked' : ''}></div>
+    <div class="field"><span>Claude API key<small>${sv.anthropic ? 'Saved on this PC, encrypted by Windows.' : 'Create one at console.anthropic.com. It starts with sk-ant-'}${ui.loginMsg && ui.loginMsg.anthropic ? '<br><b style="color:var(--warn,#fbbf24)">' + esc(ui.loginMsg.anthropic) + '</b>' : ''}</small></span>
+    ${sv.anthropic ? '<span class="acct"><button data-act="forgetAiKey">Forget key</button></span>' : '<span class="acct"><input id="ak" type="password" placeholder="sk-ant-…" autocomplete="off" spellcheck="false" style="width:200px"><button data-act="saveAiKey">Save</button></span>'}</div>
+    ${num_('aiDaily', 'Lookups per day', '0 = no limit. Each looks up one show. Today: ' + ((S.ai && S.ai.n) || 0) + ' looked up, ' + ((S.ai && S.ai.found) || 0) + ' found, ' + ((S.ai && S.ai.searches) || 0) + ' searches')}
     <h3>Your numbers</h3>
     ${num_('cushion', 'Safety cushion %', 'Room for prices to slip')}
     <h3>What counts as a pick</h3>
@@ -311,6 +316,8 @@ document.addEventListener('click', async e => {
       if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
       $('#modal').innerHTML = settingsHtml(); return render();
     }
+    case 'saveAiKey': { const k = $('#ak'); const r = await call('saveAiKey', k && k.value); if (k) k.value = ''; ui.loginMsg = r === 'ok' ? {} : { anthropic: r }; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); $('#modal').innerHTML = settingsHtml(); return render(); }
+    case 'forgetAiKey': ui.loginMsg = {}; await call('forgetAiKey'); $('#modal').innerHTML = settingsHtml(); return render();
     case 'more': ui.limit += 40; return render();
     case 'toggleSales': ui.salesOpen[id] = !ui.salesOpen[id]; return render();
     case 'csv': return call('saveCsv', csvText());

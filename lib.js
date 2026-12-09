@@ -90,8 +90,8 @@ function tagSites(events, known, venueSites) {
     // Never guess a Ticketmaster page for a show that may be sold elsewhere (AXS and others): a link is only kept once it is confirmed.
     if (e.urlFallback || /ticketmaster\.com\/event\/Z/i.test(e.url || '')) { e.url = ''; e.urlFallback = false; }
     const hit = (byDay.get(e.day) || []).find(k => sameEvent(k, e));
-    if (hit) { e.site = hit.site; e.siteHow = 'confirmed'; if (hit.url) { e.url = hit.url; e.urlFallback = false; } e.sale = hit.sale || e.sale; hit.matched = true; continue; }
-    if (/^[0-9A-F]{16}$/.test(e.tmId || '')) { e.site = 'Ticketmaster'; e.siteHow = 'id'; e.url = 'https://www.ticketmaster.com/event/' + e.tmId; e.urlFallback = false; continue; }
+    if (hit) { e.site = hit.site; e.siteHow = hit.how === 'ai' ? 'ai' : 'confirmed'; if (hit.url) { e.url = hit.url; e.urlFallback = false; } e.sale = hit.sale || e.sale; hit.matched = true; continue; }
+    if (/^[0-9A-F]{16}$/.test(e.tmId || '') && !e.tmBad) { e.site = 'Ticketmaster'; e.siteHow = 'id'; e.url = 'https://www.ticketmaster.com/event/' + e.tmId; e.urlFallback = false; continue; }
     // Other Ticketmaster-system ids (like Z7r9jZ1AA7ICk) say nothing about where tickets are sold (often AXS), so no link is guessed from them.
     const z = /^Z[0-9A-Za-z_-]{10,14}$/.test(e.tmId || '');
     const g = venueSiteGuess(e, venueSites);

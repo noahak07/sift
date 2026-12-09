@@ -6,28 +6,29 @@ const L = require('./lib.js');
 const src = require('./sources.js');
 const { ticketmetric } = require('./tm.js');
 const updater = require('./update.js');
+const AI = require('./ai.js');
 const VERSION = require('./package.json').version;
 
 if (process.env.SIFT_DATA) app.setPath('userData', process.env.SIFT_DATA);
 if (process.env.SIFT_TEST) {
-  app.commandLine.appendSwitch('host-resolver-rules', 'MAP dataiq-mirror.vercel.app 127.0.0.1:8443, MAP app.ticketmetric.io 127.0.0.1:8443, MAP www.vividseats.com 127.0.0.1:8443');
+  app.commandLine.appendSwitch('host-resolver-rules', 'MAP dataiq-mirror.vercel.app 127.0.0.1:8443, MAP app.ticketmetric.io 127.0.0.1:8443, MAP www.vividseats.com 127.0.0.1:8443, MAP api.anthropic.com 127.0.0.1:8443, MAP www.eventim.us 127.0.0.1:8443, MAP www.ticketmaster.com 127.0.0.1:8443');
   app.commandLine.appendSwitch('ignore-certificate-errors');
 }
 if (!app.requestSingleInstanceLock()) { app.quit(); }
 
 const TM_UPCOMING = src.ORIGIN.tm + '/dashboard/upcoming';
 const TM_SALES = src.ORIGIN.tm + '/dashboard/secondary-top-selling';
-const PART = { dataiq: 'persist:dataiq', tm: 'persist:tm', vivid: 'persist:vivid' };
+const PART = { dataiq: 'persist:dataiq', tm: 'persist:tm', vivid: 'persist:vivid', verify: 'persist:verify' };
 const DEFAULTS = {
   fee: 3, cushion: 10, minDays: 14, min7: 10, bigName: 5000, hideBig: true, nosport: false,
-  deepCount: 0, salesCount: 0, autoPull: 3, linkCount: 0, allShows: 1, // 0 means every show
+  aiOn: true, aiDaily: 150, deepCount: 0, salesCount: 0, autoPull: 3, linkCount: 0, allShows: 1, // 0 means every show
   lists: { AXS: true, SeatGeek: true, Dice: true, AdmitOne: true, 'Primary Others': true, Ticketmaster: false },
   everyHours: 0, startWithWindows: false, notify: true
 };
-const NUMERIC = ['fee', 'cushion', 'minDays', 'min7', 'bigName', 'deepCount', 'salesCount', 'autoPull', 'linkCount', 'everyHours'];
-const BOOLEAN = ['hideBig', 'nosport', 'startWithWindows', 'notify'];
+const NUMERIC = ['fee', 'cushion', 'minDays', 'min7', 'bigName', 'deepCount', 'salesCount', 'autoPull', 'linkCount', 'aiDaily', 'everyHours'];
+const BOOLEAN = ['aiOn', 'hideBig', 'nosport', 'startWithWindows', 'notify'];
 
-let S = { settings: { ...DEFAULTS }, events: [], upcoming: [], details: {}, known: [], venueSites: {}, hiddenArtists: {}, hiddenShows: {}, watch: {}, faces: {}, lastScan: null };
+let S = { urlChecks: {}, aiVivid: {}, ai: { day: '', n: 0, found: 0, searches: 0 }, settings: { ...DEFAULTS }, events: [], upcoming: [], details: {}, known: [], venueSites: {}, hiddenArtists: {}, hiddenShows: {}, watch: {}, faces: {}, lastScan: null };
 const rt = { active: false, text: '', pct: 0, sources: {}, accounts: { dataiq: 'unknown', tm: 'unknown' }, error: '', busy: {}, tick: 0 };
 const run = { stop: false, tmWin: null, wins: [] };
 let win = null, tray = null, quitting = false, artists = new Map();
@@ -47,6 +48,7 @@ function loadState() {
   let o = {};
   try { o = JSON.parse(fs.readFileSync(stateFile(), 'utf8')); } catch { /* first run */ }
   S = { ...S, ...o };
+  S.urlChecks = S.urlChecks || {}; S.aiVivid = S.aiVivid || {}; S.ai = S.ai || { day: '', n: 0, found: 0, searches: 0 };
   S.settings = { ...DEFAULTS, ...(o.settings || {}), lists: { ...DEFAULTS.lists, ...((o.settings || {}).lists || {}) } };
   // One-time move from the old small limits to "every show" (0).
   // Drop guessed Ticketmaster pages saved by older versions: ids starting with Z are not real page addresses (they give a 404).
@@ -77,7 +79,7 @@ function push() {
   }, 250);
 }
 const runtimeSnap = () => ({ active: rt.active, text: rt.text, pct: rt.pct, sources: rt.sources, accounts: rt.accounts, error: rt.error, busy: rt.busy, saved: savedNames(), version: VERSION, update: rt.update || '', updateNote: rt.updateNote || '' });
-const snapshot = () => { const { known, venueSites, ...rest } = S; return { ...rest, runtime: runtimeSnap() }; };
+const snapshot = () => { const { known, venueSites, urlChecks, aiVivid, ...rest } = S; return { ...rest, runtime: runtimeSnap() }; };
 function prog(text, pct) { rt.text = text; if (pct != null) rt.pct = pct; pushRt(); }
 function source(name, state, note) { rt.sources[name] = { state, note }; if (state === 'bad') log('source problem', name, note); pushRt(); }
 function account(which, state) { rt.accounts[which] = state; pushRt(); }
@@ -141,7 +143,7 @@ function writeCreds(o) {
   savedCache = null;
 }
 let savedCache = null;
-const savedNames = () => { if (!savedCache) { const c = readCreds(); savedCache = { dataiq: (c.dataiq && c.dataiq.u) || '', tm: (c.tm && c.tm.u) || '' }; } return savedCache; };
+const savedNames = () => { if (!savedCache) { const c = readCreds(); savedCache = { dataiq: (c.dataiq && c.dataiq.u) || '', tm: (c.tm && c.tm.u) || '', anthropic: c.anthropic ? 'API key' : '' }; } return savedCache; };
 
 // Fills in the site's own sign-in form inside the page, the way a person would. Runs in the page, so the password never goes anywhere else.
 async function fillLogin(u, p) {
@@ -243,6 +245,7 @@ function scoreEvents(raw) {
   retag();
 }
 function retag() {
+  for (const e of S.events) { const c = S.urlChecks[e.tmId]; e.tmBad = !!(c && c.ok === false); if (!e.vsId && S.aiVivid[vkey(e)]) { e.vsId = S.aiVivid[vkey(e)]; e.vsHow = 'ai'; } }
   L.tagSites(S.events, S.known, S.venueSites);
   for (const u of S.upcoming) {
     const a = artists.get(L.artistKey(u.name));
@@ -425,6 +428,84 @@ async function scan(auto) {
   }
 }
 
+/* ---------- background helpers: check links, then ask the AI about what is still missing ---------- */
+const vkey = e => e.day + '|' + L.norm(e.venue) + '|' + L.artistKey(e.name);
+const HEX = /^[0-9A-F]{16}$/;
+const BLOCKED = /access denied|pardon|robot|captcha|just a moment|attention required|are you human|unusual traffic/i;
+
+// A Ticketmaster page from DataIQ is only trusted once its title matches the show.
+function titleVerdict(title, e) {
+  if (!title || BLOCKED.test(title)) return null;
+  const t = L.norm(title);
+  const d = new Date(e.day + 'T12:00:00');
+  const dateText = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  if (/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}, \d{4}/i.test(title) && !title.includes(dateText)) return false;
+  return L.overlap(e.name, t) >= 0.5;
+}
+async function pageTitle(url) {
+  let w = null;
+  try {
+    w = await hidden('verify');
+    const loaded = new Promise(res => { w.webContents.once('did-finish-load', res); w.webContents.once('did-fail-load', res); setTimeout(res, 15000); });
+    w.loadURL(url).catch(() => {});
+    await loaded; await sleep(1500);
+    return w.webContents.getTitle();
+  } catch { return ''; } finally { if (w && !w.isDestroyed()) w.destroy(); }
+}
+const bg = { checking: false, asking: false, errorUntil: 0, notified: false };
+async function verifyTick() {
+  if (bg.checking || quitting) return;
+  const e = picks().find(x => HEX.test(x.tmId || '') && !x.tmBad && x.url && x.siteHow === 'id' && !(S.urlChecks[x.tmId] && Date.now() - S.urlChecks[x.tmId].at < 36e5 * 72));
+  if (!e) return;
+  bg.checking = true;
+  try {
+    const title = await pageTitle(e.url);
+    const ok = titleVerdict(title, e);
+    S.urlChecks[e.tmId] = { ok, at: Date.now() };
+    if (ok === false) {
+      log('wrong ticketmaster page', e.name, '|', e.day, '|', title);
+      e.tmBad = true; e.url = ''; e.site = 'Unknown'; e.siteHow = ''; retag(); S.events.length && save(); push();
+    } else save();
+  } catch (x) { log('verify', x.message); } finally { bg.checking = false; }
+}
+
+const aiDay = () => { const t = new Date().toISOString().slice(0, 10); if (S.ai.day !== t) S.ai = { day: t, n: 0, found: 0, searches: 0 }; return S.ai; };
+async function askTick() {
+  if (bg.asking || quitting || !S.settings.aiOn || Date.now() < bg.errorUntil) return;
+  const key = (readCreds().anthropic || {}).p;
+  if (!key) { if (!bg.notified) { bg.notified = true; source('AI helper', 'ok', 'Add your Claude API key in Settings to turn it on'); } return; }
+  const st = aiDay(), lim = S.settings.aiDaily;
+  if (lim > 0 && st.n >= lim) { source('AI helper', 'ok', `Paused for today: ${st.n} looked up (limit ${lim}), ${st.found} found`); return; }
+  const recent = id => { const d = S.details[id]; return d && d.aiTried && Date.now() - d.aiTried < 36e5 * 24 * 7; };
+  const e = picks().find(x => !recent(x.id) && ((!x.url || x.urlFallback) || !x.vsId) && !(HEX.test(x.tmId || '') && !x.tmBad && x.url && !(S.urlChecks[x.tmId])));
+  if (!e) { source('AI helper', 'ok', `Nothing left to look up (${st.found} found today)`); return; }
+  bg.asking = true;
+  const id = e.id, needPrimary = !e.url || e.urlFallback, needVivid = !e.vsId;
+  try {
+    source('AI helper', 'ok', `Looking up ${e.name}… (${st.n} today, ${st.found} found)`);
+    const r = await AI.lookup(key, e, needPrimary, needVivid, (u, o) => require('electron').net.fetch(u, o));
+    const cur = S.events.find(x => x.id === id) || e;
+    const d = (S.details[id] = S.details[id] || {}); d.aiTried = Date.now(); d.aiNote = r.note || '';
+    st.n++; st.searches += r.searches;
+    if (r.primary) {
+      cur.url = r.primary.url; cur.urlFallback = false; cur.site = L.siteName(r.primary.site); cur.siteHow = 'ai'; st.found++;
+      mergeKnown([{ name: cur.name, venue: cur.venue, city: cur.city, day: cur.day, site: cur.site, url: cur.url }]);
+      // the merge above keeps this as a confirmed match; mark it so the card still says an AI found it
+      const k = S.known.find(x => x.url === cur.url); if (k) k.how = 'ai';
+    }
+    if (r.vivid) { S.aiVivid[vkey(cur)] = r.vivid; cur.vsId = r.vivid; cur.vsHow = 'ai'; if (!r.primary) st.found++; }
+    log('ai lookup', cur.name, '|', cur.day, '|', r.primary ? r.primary.url : '-', '|', r.vivid || '-', '|', r.note, '|', r.searches, 'searches');
+    save(); push();
+  } catch (x) {
+    log('ai error', x.status || '', x.message);
+    if (x.status === 401) { bg.errorUntil = Date.now() + 36e5; source('AI helper', 'bad', 'The API key was rejected. Check it in Settings.'); }
+    else if (x.status === 429 || x.status === 529) { bg.errorUntil = Date.now() + Math.max(60e3, (x.retryAfter || 0) * 1e3); source('AI helper', 'ok', 'Busy, waiting a minute…'); }
+    else { bg.errorUntil = Date.now() + 5 * 60e3; source('AI helper', 'bad', x.message.slice(0, 140)); }
+  } finally { bg.asking = false; }
+}
+setInterval(verifyTick, 2500);
+setInterval(askTick, 7000);
+
 // "Find primary": look up just this show's ticket page on TicketMetric.
 async function findOne(id) {
   const e = S.events.find(x => x.id === id);
@@ -499,6 +580,13 @@ const logosReady = (async () => {
 
 const actions = {
   logos: () => logosReady,
+  saveAiKey: key => {
+    key = String(key || '').trim();
+    if (!/^sk-ant-[A-Za-z0-9_-]{20,300}$/.test(key)) return 'That does not look like a Claude API key. It starts with sk-ant-.';
+    try { const c = readCreds(); c.anthropic = { u: 'API key', p: key }; writeCreds(c); } catch (e) { return e.message; }
+    savedCache = null; bg.notified = false; bg.errorUntil = 0; push(); return 'ok';
+  },
+  forgetAiKey: () => { try { const c = readCreds(); delete c.anthropic; writeCreds(c); } catch { /* nothing saved */ } savedCache = null; push(); },
   scan: () => { scan(false); },
   stop: () => { run.stop = true; prog('Stopping…'); for (const x of [run.tmWin, ...run.wins]) if (x && !x.isDestroyed()) x.webContents.executeJavaScript('window.__siftStop = true').catch(() => {}); },
   check: id => checkOne(String(id)),
