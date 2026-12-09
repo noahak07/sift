@@ -280,6 +280,9 @@ async function readTicketmetric(w) {
 /* ---------- looking closely at a few shows ---------- */
 const picks = () => L.pickList(S, { site: 'All', q: '' });
 
+// A Ticketmaster link for a show believed to sell on AXS, Dice and so on is probably the resale page, so it is not used.
+const okLink = (e, got) => L.siteName(got.market) !== 'Ticketmaster' || !e.site || e.site === 'Ticketmaster' || e.site === 'Unknown' || e.siteHow === 'confirmed';
+
 // Extra hidden TicketMetric windows let several lookups run at the same time.
 const closeWins = () => { for (const x of run.wins) if (x && !x.isDestroyed()) x.destroy(); run.wins = []; };
 async function tmParallel(w, events, salePages, size, onPart) {
@@ -338,7 +341,7 @@ async function deepCheck(list, w, opts = {}) {
       for (const e of part) {
         const got = r.results[e.id]; if (!got) continue;
         const d = det(e.id); d.sales = got.sales; d.salesTotal = got.totalRows; d.salesNote = got.note || ''; d.seatgeek = got.seatgeek; n += got.sales.length;
-        if (got.url && got.market) { e.site = L.siteName(got.market); e.siteHow = 'confirmed'; e.url = got.url; e.urlFallback = false; mergeKnown([{ name: e.name, venue: e.venue, city: e.city, day: e.day, site: e.site, url: got.url }]); }
+        if (got.url && got.market && okLink(e, got)) { e.site = L.siteName(got.market); e.siteHow = 'confirmed'; e.url = got.url; e.urlFallback = false; mergeKnown([{ name: e.name, venue: e.venue, city: e.city, day: e.day, site: e.site, url: got.url }]); }
       }
       source('TicketMetric sales', 'ok', `${n} individual sales`); push();
     });
@@ -365,7 +368,7 @@ async function findLinks(w, limit) {
       const got = r.results[e.id]; if (!got) continue;
       (S.details[e.id] = S.details[e.id] || {}).linkTried = Date.now();
       if (got.seatgeek) S.details[e.id].seatgeek = got.seatgeek;
-      if (got.url && got.market) { e.site = L.siteName(got.market); e.siteHow = 'confirmed'; e.url = got.url; e.urlFallback = false; n++; mergeKnown([{ name: e.name, venue: e.venue, city: e.city, day: e.day, site: e.site, url: got.url }]); }
+      if (got.url && got.market && okLink(e, got)) { e.site = L.siteName(got.market); e.siteHow = 'confirmed'; e.url = got.url; e.urlFallback = false; n++; mergeKnown([{ name: e.name, venue: e.venue, city: e.city, day: e.day, site: e.site, url: got.url }]); }
       else { why[got.note || 'no link'] = (why[got.note || 'no link'] || 0) + 1; log('link lookup', e.name, '|', e.venue, '|', e.day, '|', got.note || 'no link', '|', got.seen || ''); }
     }
     done += part.length;
@@ -441,7 +444,27 @@ async function pullOne(id) {
 
 /* ---------- what the window can ask for ---------- */
 const safeHttps = u => { try { const x = new URL(u); return x.protocol === 'https:' ? x.href : null; } catch { return null; } };
+// Site icons for the buy buttons: fetched once from each site's favicon and kept on this PC.
+const LOGO_HOSTS = { AXS: 'axs.com', Ticketmaster: 'ticketmaster.com', SeatGeek: 'seatgeek.com', Dice: 'dice.fm', AdmitOne: 'admitone.com', Vivid: 'vividseats.com', Etix: 'etix.com', TicketWeb: 'ticketweb.com', 'See Tickets': 'seetickets.us', Tixr: 'tixr.com', Eventbrite: 'eventbrite.com', Universe: 'universe.com' };
+const logosFile = () => path.join(app.getPath('userData'), 'logos.json');
+let logos = {};
+const logosReady = (async () => {
+  try { logos = JSON.parse(fs.readFileSync(logosFile(), 'utf8')); } catch { logos = {}; }
+  let changed = false;
+  await Promise.all(Object.entries(LOGO_HOSTS).filter(([k]) => !logos[k]).map(async ([k, host]) => {
+    try {
+      const r = await require('electron').net.fetch('https://www.google.com/s2/favicons?domain=' + host + '&sz=64');
+      if (!r.ok) return;
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (buf.length > 100 && buf.length < 60000) { logos[k] = 'data:' + (r.headers.get('content-type') || 'image/png').split(';')[0] + ';base64,' + buf.toString('base64'); changed = true; }
+    } catch { /* the button falls back to the site's name */ }
+  }));
+  if (changed) { try { fs.writeFileSync(logosFile(), JSON.stringify(logos)); } catch { /* ignore */ } }
+  return logos;
+})().catch(() => ({}));
+
 const actions = {
+  logos: () => logosReady,
   scan: () => { scan(false); },
   stop: () => { run.stop = true; prog('Stopping…'); for (const x of [run.tmWin, ...run.wins]) if (x && !x.isDestroyed()) x.webContents.executeJavaScript('window.__siftStop = true').catch(() => {}); },
   check: id => checkOne(String(id)),

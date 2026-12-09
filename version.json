@@ -1,5 +1,5 @@
 {
- "version": "1.0.6",
+ "version": "1.0.7",
  "files": [
   {
    "path": "icon.ico",
@@ -11,15 +11,15 @@
   },
   {
    "path": "lib.js",
-   "sha256": "9518991fad245bbf20c519048883330ee9e137ff320cb8534cc9fa6061fd3671"
+   "sha256": "6ee46e4d920ee8ae2eada30bb3c2193e9284a7cd880b1416b2e872a4387adce5"
   },
   {
    "path": "main.js",
-   "sha256": "ea7836e28c3e231187efe016957b0cb35ad7c6fb51067c5c44d8d008bb34c469"
+   "sha256": "d1a0997d2b50b092673a882ccd60d9d7f0b9af43ee36667d632ef46839f96990"
   },
   {
    "path": "package.json",
-   "sha256": "41185aaabb55f8cc186e7baaae67425753449f5080648d1de4c3e16226589da9"
+   "sha256": "508d9d9230209dc395e7afa9e23588d250812da350e9e0f16434ab518895d40a"
   },
   {
    "path": "preload.js",
@@ -43,11 +43,11 @@
   },
   {
    "path": "ui/ui.css",
-   "sha256": "51017ac2ac36d9d612173bdc22653a7754cc4b3176f2cdaa4615730019eacb61"
+   "sha256": "7355fad103329340cb8e4f32f84b5273bc6c30d1454976b864715dab28009215"
   },
   {
    "path": "ui/ui.js",
-   "sha256": "a2304b52429bc623f4e6cf0c75b15dc1a64930cbe256884614d2a66f2a5536e7"
+   "sha256": "5d9481dbe56390724b4242253b7348781b5786b9d4445be38549cf7414b351c0"
   }
  ]
 }

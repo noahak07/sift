@@ -58,8 +58,24 @@ function zoneRows(e) {
 /* ---------- cards ---------- */
 // Quantity sold, laid out the way DataIQ shows it: today, prior 3 / 7 / 14 / 30 days, and the total.
 function soldStrip(e) {
-  const cells = [['Qty Sold', 'Today', e.s0], ['Qty Sold', 'Prior 3', e.s3], ['Qty Sold', 'Prior 7', e.s7], ['Qty Sold', 'Prior 14', e.s14], ['Qty Sold', 'Prior 30', e.s30], ['Total Qty', 'Sold', e.total]];
+  const cells = [['Qty Sold', 'Today', e.s0], ['Qty Sold', 'Prior 3', e.s3], ['Qty Sold', 'Prior 7', e.s7], ['Qty Sold', 'Prior 30', e.s30], ['Total Qty', 'Sold', e.total]];
   return `<div class="sold">${cells.map(([a, b, v]) => `<div><div class="h"><small>${a}</small>${b}</div><div class="v">${v == null ? '–' : num(v)}</div></div>`).join('')}</div>`;
+}
+
+// A button showing the site's own icon (or its name until the icon has loaded) that opens the page.
+let LOGOS = {};
+function logoBtn(site, url, title, guess) {
+  const img = LOGOS[site];
+  return `<button class="logo${guess ? ' guess' : ''}" data-open="${esc(url)}" title="${esc(title)}">${img ? `<img src="${esc(img)}" alt="${esc(site)}"><span class="sr">${esc(site)}</span>` : `<span>${esc(site)}</span>`}</button>`;
+}
+function siteButtons(e) {
+  const d = S.details[e.id] || {}, link = https(e.url), out = [];
+  const site = e.site === 'Unknown' ? '' : e.site;
+  if (link) out.push(logoBtn(site || 'Ticket page', link, 'Open the ' + (site || 'ticket') + ' page'));
+  else out.push(logoBtn(site || 'Web', L.searchUrl(e), 'Search for this show on ' + (site || 'Google') + ' (exact page not found yet)', true));
+  if (e.vsId) out.push(logoBtn('Vivid', 'https://www.vividseats.com/tickets/production/' + encodeURIComponent(e.vsId), 'Open on Vivid Seats'));
+  if (https(d.seatgeek)) out.push(logoBtn('SeatGeek', d.seatgeek, 'Open on SeatGeek'));
+  return out.join('');
 }
 
 function pickCard(e) {
@@ -83,13 +99,11 @@ function pickCard(e) {
       </div>
       <div class="why">${esc(why.slice(0, 3).join(' · '))}</div>
       ${warn.length ? `<div class="watchout">Careful: ${esc(warn.join(' · '))}</div>` : ''}
+      <div class="inline">${detailBody(e)}</div>
     </div>
     <div class="side">
       ${pays.length ? `<div class="pay"><small>Pay up to</small>${pays.map(r => `<b>${usd(r.pay.max)}</b> <small style="display:inline">${esc(r.z.name)}</small>`).join('<br>')}</div>` : '<div class="pay"><small>Open for exact prices</small></div>'}
-      <div class="btns">
-        <button data-act="details" ${busy ? 'disabled' : ''}>${busy ? 'Working…' : 'Details'}</button>
-        ${link ? `<button data-open="${esc(link)}">Buy page ↗</button>` : `<button data-open="${esc(find)}" title="Opens a search for this show on ${esc(e.site === 'Unknown' ? 'Google' : e.site)}">Search ${esc(e.site === 'Unknown' ? 'web' : e.site)} ↗</button>`}
-      </div>
+      <div class="btns">${siteButtons(e)}</div>
       <div class="btns">
         <button data-act="watch">${S.watch[e.id] ? '★ Saved' : '☆ Save'}</button>
         <details class="more"><summary>⋯</summary><div><button data-act="hideShow">Hide this show</button><button data-act="hideArtist">Hide this artist</button></div></details>
@@ -128,21 +142,14 @@ function soonGroups(list) {
 }
 
 /* ---------- the drawer ---------- */
-function detail(e) {
+function detailBody(e) {
   const d = S.details[e.id] || {}, face = S.faces[e.id], busy = S.runtime.busy[e.id];
-  const primary = https(e.url);
   const profit = p => face > 0 && p ? `<td class="${p.max > face ? 'good' : 'bad'}">${usd(p.max - face)} (${Math.round((p.max - face) / face * 100)}%)</td>` : '<td>–</td>';
-  let h = `<div class="dhead"><div><h2>${esc(e.name)}</h2><div class="meta">${esc(e.venue)} · ${esc(e.city)} · ${esc(fmtDay(e.day))} · ${esc(e.site)}</div></div><button data-act="close">✕ Close</button></div>
-    <div class="btns" style="justify-content:flex-start;margin-top:12px">
-      ${primary ? `<button data-open="${esc(primary)}">Open ${esc(e.site)} page ↗</button>` : `<button data-open="${esc(L.searchUrl(e))}">Search for the ticket page ↗</button><button data-act="check" ${busy ? 'disabled' : ''}>Find exact page</button>`}
-      ${e.vsId ? `<button data-open="https://www.vividseats.com/tickets/production/${encodeURIComponent(e.vsId)}">Vivid ↗</button>` : ''}
-      ${https(d.seatgeek) ? `<button data-open="${esc(d.seatgeek)}">SeatGeek ↗</button>` : ''}
+  let h = `<div class="btns" style="justify-content:flex-start;margin-top:10px">
       <button data-act="check" ${busy ? 'disabled' : ''}>${busy === 'check' ? 'Checking…' : d.checked ? 'Check again' : 'Check this show'}</button>
       <button data-act="pull" ${busy ? 'disabled' : ''} title="Uses one of your DataIQ pulls">${busy === 'pull' ? 'Pulling…' : 'Fresh section sales (DataIQ)'}</button>
-    </div>
-    <div class="calc"><label>Price you can buy at $ <input type="number" min="0" data-face value="${face ?? ''}"></label><span class="hint">Type what a ticket costs on the buy page. Profit is worked out below.</span></div>
-    ${soldStrip(e)}
-    <p class="hint">${esc(e.why.join(' · '))}${e.warn.length ? '<br>Careful: ' + esc(e.warn.join(' · ')) : ''}</p>`;
+      <label class="calc">Price you can buy at $ <input type="number" min="0" data-face value="${face ?? ''}"></label>
+    </div>`;
   if (d.vivid) {
     h += `<h3>By area</h3><div class="scroll"><table><tr><th>Area</th><th>Vivid listings</th><th>Lowest</th><th>Typical</th><th>Sold (DataIQ)</th><th>Avg sold</th><th>Pay up to</th><th>Profit</th></tr>` +
       zoneRows(e).map(r => `<tr><td>${esc(r.z.name)}</td><td>${r.z.listings}</td><td>${usd(r.z.low)}</td><td>${usd(r.z.typical)}</td><td>${r.qty || '–'}</td><td>${usd(r.atp)}</td><td>${usd(r.pay && r.pay.max)}${r.proof ? '' : ' <span class="hint">(asks only)</span>'}</td>${profit(r.pay)}</tr>`).join('') + '</table></div>';
@@ -157,7 +164,7 @@ function detail(e) {
           <td class="${!s.trust ? 'mid' : s.diff < -0.15 ? 'good' : ''}">${esc(s.verdict)}</td>
           <td>${q ? `${q.qty} at ${usd(q.atp)}` : '–'}</td><td>${t ? `${t.qty} at ${usd(t.median)}` : '–'}</td><td>${usd(pay && pay.max)}</td>${profit(pay)}</tr>`;
       }).join('') + '</table></div>';
-  } else h += '<p class="hint">Vivid has not been checked for this show yet. Press "Check this show".</p>';
+  } else h += '<p class="hint">Not checked on Vivid yet. Press "Check this show", or scan.</p>';
   if (d.zones && d.zones.data) h += `<h3>DataIQ totals: ${num(d.zones.data.total && d.zones.data.total.qty)} sold (pulled ${esc(new Date(d.zones.pulledAt).toLocaleString())})</h3><div class="scroll"><table><tr><th>Zone</th><th>Sold</th><th>Average price</th></tr>` +
     d.zones.data.zones.map(z => `<tr><td>${esc(z.name)}</td><td>${num(z.qty)}</td><td>${usd(z.atp)}</td></tr>`).join('') + '</table></div>';
   if (d.sales && d.sales.length) h += `<h3>Individual sales (TicketMetric, before fees): newest ${num(d.sales.length)}${d.salesTotal > d.sales.length ? ' of ' + num(d.salesTotal) : ''}</h3><div class="scroll"><table><tr><th>Date</th><th>Section</th><th>Row</th><th>Qty</th><th>Price each</th></tr>` +
@@ -230,6 +237,7 @@ function render() {
   setHtml($('#sites'), ['All', ...L.SITES].filter(s => s === 'All' || count[s] || ui.site === s).map(s => `<button data-site="${s}" class="${ui.site === s ? 'on' : ''}">${s}<small>${s === 'All' ? num(base.length) : num(count[s] || 0)}</small></button>`).join(''));
   // list
   const main = $('#list'), keep = main.scrollTop;
+  if (document.activeElement && document.activeElement.hasAttribute && document.activeElement.hasAttribute('data-face')) return;
   const more = n => n > ui.limit ? `<div class="empty"><button data-act="more">Show more (${num(n - ui.limit)} left)</button></div>` : '';
   if (!S.lastScan && !S.events.length) {
     const ok = k => rt.accounts[k] === 'ok' ? '✓ ' : '';
@@ -251,9 +259,6 @@ function render() {
   }
   main.scrollTop = keep;
   // drawer, settings, footer
-  const dr = $('#drawer'), open = ui.open && S.events.find(e => e.id === ui.open);
-  dr.hidden = !open;
-  if (open) { const t = dr.scrollTop; dr.dataset.id = open.id; setHtml(dr, detail(open)); dr.scrollTop = t; }
   const md = $('#modal');
   md.hidden = !ui.settings;
   if (ui.settings && !md.contains(document.activeElement)) md.innerHTML = settingsHtml();
@@ -296,8 +301,6 @@ document.addEventListener('click', async e => {
     }
     case 'more': ui.limit += 40; return render();
     case 'csv': return call('saveCsv', csvText());
-    case 'close': ui.open = null; return render();
-    case 'details': ui.open = id; return render();
     case 'watch': S.watch[id] ? delete S.watch[id] : S.watch[id] = true; ver++; render(); return call('watch', id);
     case 'check': case 'pull': return call(act, id);
     case 'unhide': delete (t.dataset.type === 'artist' ? S.hiddenArtists : S.hiddenShows)[t.dataset.key]; ver++; render(); return call('unhide', t.dataset.type, t.dataset.key);
@@ -328,4 +331,5 @@ $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') { ui.s
 window.sift.on('state', s => { S = s; ver++; render(); });
 window.sift.on('rt', r => { if (S) { S.runtime = r; render(); } });
 window.sift.state().then(s => { S = s; ver++; render(); });
+window.sift.call('logos').then(m => { if (m) { LOGOS = m; ver++; render(); } }).catch(() => {});
 setInterval(() => { if (S && !S.runtime.active) render(); }, 60e3);
