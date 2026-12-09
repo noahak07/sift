@@ -1,0 +1,8 @@
+{
+  "name": "sift",
+  "productName": "Sift",
+  "version": "1.0.1",
+  "description": "Finds shows worth buying that resellers are likely missing.",
+  "main": "boot.js",
+  "license": "UNLICENSED"
+}

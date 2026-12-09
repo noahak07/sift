@@ -1,0 +1,302 @@
+'use strict';
+const L = window.Lib;
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const usd = x => x == null || !isFinite(x) ? '–' : (x < 0 ? '-$' : '$') + Math.abs(Math.round(x)).toLocaleString('en-US');
+const num = x => x == null ? '–' : Number(x).toLocaleString('en-US');
+const https = u => /^https:\/\//.test(u || '') ? u : '';
+const call = (name, ...args) => window.sift.call(name, ...args);
+
+let S = null;
+const ui = { tab: 'picks', open: null, limit: 40, site: 'All', q: '', sort: 'score', settings: false };
+
+/* ---------- small helpers ---------- */
+const fmtDay = d => { const x = new Date(d + 'T12:00:00'); return isNaN(x) ? d : x.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }); };
+const daysAway = d => Math.round((new Date(d + 'T12:00:00') - Date.now()) / 864e5);
+const ago = t => { if (!t) return 'never'; const m = Math.round((Date.now() - t) / 6e4); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' days ago'; };
+function saleTime(s) {
+  const m = String(s || '').match(/(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* (\d{1,2}),? (\d{1,2}):(\d{2}) ?(AM|PM)/i);
+  if (!m) return 9e15;
+  const mo = 'janfebmaraprmayjunjulaugsepoctnovdec'.indexOf(m[1].toLowerCase()) / 3, now = new Date();
+  const d = new Date(now.getFullYear(), mo, +m[2], (+m[3] % 12) + (/pm/i.test(m[5]) ? 12 : 0), +m[4]);
+  if (d < now - 90 * 864e5) d.setFullYear(d.getFullYear() + 1);
+  return d.getTime();
+}
+const saleLabel = s => { const m = String(s || '').match(/(\w{3}, \w{3} \d{1,2})\s+(\d{1,2}:\d{2} [AP]M)\s*(\w{2,4})?/); return m ? `${m[1]} · ${m[2]} ${m[3] || ''}`.trim() : (s || 'time not listed'); };
+const tier = s => s >= 75 ? ['Strong', 'good'] : s >= 55 ? ['Good', 'mid'] : ['Maybe', ''];
+
+/* ---------- numbers for one show ---------- */
+function soldBySection(d) {
+  const m = new Map();
+  for (const z of (d.zones && d.zones.data && d.zones.data.zones) || []) for (const s of z.sections || []) {
+    const k = L.secKey(s.name), old = m.get(k);
+    if (old) { old.atp = (old.atp * old.qty + s.atp * s.qty) / (old.qty + s.qty); old.qty += s.qty; } else m.set(k, { qty: s.qty, atp: s.atp });
+  }
+  return m;
+}
+function zoneRows(e) {
+  const d = S.details[e.id];
+  if (!d || !d.vivid) return [];
+  const iq = soldBySection(d), tm = L.summarizeSales(d.sales || []);
+  return d.vivid.zones.map(z => {
+    let qty = 0, money = 0; const prices = [];
+    for (const s of z.sections) {
+      const k = L.secKey(s.name);
+      if (iq.has(k)) { qty += iq.get(k).qty; money += iq.get(k).qty * iq.get(k).atp; }
+      if (tm.has(k)) prices.push(tm.get(k).median);
+    }
+    const soldAvg = qty >= 3 ? money / qty : prices.length ? L.median(prices) : null;
+    return { z, qty, atp: qty ? money / qty : null, pay: L.payUpTo(z.typical, soldAvg, S.settings), proof: soldAvg != null };
+  });
+}
+
+/* ---------- cards ---------- */
+function pickCard(e) {
+  const d = S.details[e.id], [label, cls] = tier(e.score), busy = S.runtime.busy[e.id];
+  const why = [...e.why];
+  if (d && d.vivid && d.vivid.listings > 0 && d.vivid.listings <= 60) why.push(`only ${d.vivid.listings} listings on Vivid`);
+  const warn = [...e.warn];
+  const pays = zoneRows(e).filter(r => r.pay && r.proof).slice(0, 2);
+  const link = https(e.url);
+  return `<article class="card" data-id="${esc(e.id)}">
+    <div class="scorebox"><div class="ring ${cls}" style="--p:${e.score}"><span>${e.score}</span></div><span class="tier">${label}</span></div>
+    <div class="body">
+      <div class="title">${esc(e.name)}<span class="tag site">${esc(e.site)}${e.siteHow === 'venue' ? ' (guess)' : ''}</span><span class="tag">${esc(e.radar)}</span>${e.isNew ? '<span class="tag new">NEW</span>' : ''}${S.watch[e.id] ? '<span class="tag warn">★ saved</span>' : ''}</div>
+      <div class="meta">${esc(e.venue)} · ${esc(e.city)}${e.state ? ', ' + esc(e.state) : ''} · ${esc(fmtDay(e.day))} · in ${daysAway(e.day)} days${e.cap ? ' · holds ' + num(e.cap) : ''}</div>
+      <div class="stats">
+        <div><b>${num(e.s7)}</b><small>sold in 7 days</small></div>
+        <div><b>${num(e.s0)}</b><small>sold today</small></div>
+        <div><b>${num(e.listed)}</b><small>listed now</small></div>
+        <div><b>${usd(e.atp)}</b><small>avg sold</small></div>
+        <div><b>${usd(e.getin)}</b><small>get-in</small></div>
+      </div>
+      <div class="why">${esc(why.slice(0, 3).join(' · '))}</div>
+      ${warn.length ? `<div class="watchout">Careful: ${esc(warn.join(' · '))}</div>` : ''}
+    </div>
+    <div class="side">
+      ${pays.length ? `<div class="pay"><small>Pay up to</small>${pays.map(r => `<b>${usd(r.pay.max)}</b> <small style="display:inline">${esc(r.z.name)}</small>`).join('<br>')}</div>` : '<div class="pay"><small>Open for exact prices</small></div>'}
+      <div class="btns">
+        <button data-act="details" ${busy ? 'disabled' : ''}>${busy ? 'Working…' : 'Details'}</button>
+        ${link ? `<button data-open="${esc(link)}">Buy page ↗</button>` : ''}
+      </div>
+      <div class="btns">
+        <button data-act="watch">${S.watch[e.id] ? '★ Saved' : '☆ Save'}</button>
+        <details class="more"><summary>⋯</summary><div><button data-act="hideShow">Hide this show</button><button data-act="hideArtist">Hide this artist</button></div></details>
+      </div>
+    </div></article>`;
+}
+
+function soonCard(u) {
+  const [label, cls] = u.score == null ? ['No history', ''] : tier(u.score + 15);
+  const link = https(u.url);
+  return `<article class="card" data-up="${esc(upId(u))}">
+    <div class="scorebox"><div class="ring ${cls}" style="--p:${u.score || 0}"><span>${u.score ?? '?'}</span></div><span class="tier">${label}</span></div>
+    <div class="body">
+      <div class="title">${esc(u.name)}<span class="tag site">${esc(u.market || u.site)}</span>${u.big ? '<span class="tag">Big name</span>' : ''}</div>
+      <div class="meta">${esc(u.venue)} · ${esc(u.city)} · ${esc(fmtDay(u.day))}${u.cap ? ' · holds ' + num(u.cap) : ''}</div>
+      <div class="stats"><div><b>${esc(saleLabel(u.sale))}</b><small>on sale</small></div>${u.maxPrice ? `<div><b>${usd(u.maxPrice)}</b><small>top listed price</small></div>` : ''}</div>
+      <div class="why">${esc(u.why.join(' · '))}</div>
+    </div>
+    <div class="side"><div class="btns">${link ? `<button data-open="${esc(link)}">Open ↗</button>` : ''}</div>
+      <details class="more"><summary>⋯</summary><div><button data-act="hideShow">Hide this show</button><button data-act="hideArtist">Hide this artist</button></div></details></div></article>`;
+}
+const upId = u => `up|${u.day}|${L.norm(u.venue)}|${L.artistKey(u.name)}`;
+
+function soonList() {
+  const set = S.settings, q = L.norm(ui.q);
+  return S.upcoming.filter(u => !S.hiddenArtists[L.artistKey(u.name)] && !S.hiddenShows[upId(u)] && (!set.hideBig || !u.big) &&
+    (ui.site === 'All' || u.site === ui.site) && (!set.nosport || !L.isSports(u.name)) && (!q || L.norm(u.name + ' ' + u.venue + ' ' + u.city).includes(q)) && saleTime(u.sale) > Date.now() - 864e5)
+    .sort((a, b) => ui.sort === 'score' ? (b.score ?? -1) - (a.score ?? -1) : saleTime(a.sale) - saleTime(b.sale));
+}
+function soonGroups(list) {
+  const start = new Date(); start.setHours(0, 0, 0, 0);
+  const day = 864e5, t0 = start.getTime();
+  const g = [['Already on sale', []], ['Today', []], ['Tomorrow', []], ['Next 7 days', []], ['Later', []]];
+  for (const u of list) { const t = saleTime(u.sale); g[t < Date.now() ? 0 : t < t0 + day ? 1 : t < t0 + 2 * day ? 2 : t < t0 + 8 * day ? 3 : 4][1].push(u); }
+  return g.filter(x => x[1].length);
+}
+
+/* ---------- the drawer ---------- */
+function detail(e) {
+  const d = S.details[e.id] || {}, face = S.faces[e.id], busy = S.runtime.busy[e.id];
+  const primary = https(e.url);
+  const profit = p => face > 0 && p ? `<td class="${p.max > face ? 'good' : 'bad'}">${usd(p.max - face)} (${Math.round((p.max - face) / face * 100)}%)</td>` : '<td>–</td>';
+  let h = `<div class="dhead"><div><h2>${esc(e.name)}</h2><div class="meta">${esc(e.venue)} · ${esc(e.city)} · ${esc(fmtDay(e.day))} · ${esc(e.site)}</div></div><button data-act="close">✕ Close</button></div>
+    <div class="btns" style="justify-content:flex-start;margin-top:12px">
+      ${primary ? `<button data-open="${esc(primary)}">Open ${esc(e.site)} page ↗</button>` : `<button data-open="https://www.google.com/search?q=${encodeURIComponent(e.name + ' ' + e.venue + ' ' + e.day + ' tickets')}">Search for the ticket page ↗</button>`}
+      ${e.vsId ? `<button data-open="https://www.vividseats.com/tickets/production/${encodeURIComponent(e.vsId)}">Vivid ↗</button>` : ''}
+      ${https(d.seatgeek) ? `<button data-open="${esc(d.seatgeek)}">SeatGeek ↗</button>` : ''}
+      <button data-act="check" ${busy ? 'disabled' : ''}>${busy === 'check' ? 'Checking…' : d.checked ? 'Check again' : 'Check this show'}</button>
+      <button data-act="pull" ${busy ? 'disabled' : ''} title="Uses one of your DataIQ pulls">${busy === 'pull' ? 'Pulling…' : 'Fresh section sales (DataIQ)'}</button>
+    </div>
+    <div class="calc"><label>Price you can buy at $ <input type="number" min="0" data-face value="${face ?? ''}"></label><span class="hint">Type what a ticket costs on the buy page. Profit is worked out below.</span></div>
+    <p class="hint">${esc(e.why.join(' · '))}${e.warn.length ? '<br>Careful: ' + esc(e.warn.join(' · ')) : ''}</p>`;
+  if (d.vivid) {
+    h += `<h3>By area</h3><div class="scroll"><table><tr><th>Area</th><th>Vivid listings</th><th>Lowest</th><th>Typical</th><th>Sold (DataIQ)</th><th>Avg sold</th><th>Pay up to</th><th>Profit</th></tr>` +
+      zoneRows(e).map(r => `<tr><td>${esc(r.z.name)}</td><td>${r.z.listings}</td><td>${usd(r.z.low)}</td><td>${usd(r.z.typical)}</td><td>${r.qty || '–'}</td><td>${usd(r.atp)}</td><td>${usd(r.pay && r.pay.max)}${r.proof ? '' : ' <span class="hint">(asks only)</span>'}</td>${profit(r.pay)}</tr>`).join('') + '</table></div>';
+    const iq = soldBySection(d), tm = L.summarizeSales(d.sales || []);
+    h += `<h3>By section, checked against its mirror and the sections next to it</h3><div class="scroll"><table><tr><th>Section</th><th>Listings</th><th>Lowest (buyer pays)</th><th>Neighbors</th><th>Verdict</th><th>Sold (DataIQ)</th><th>Sales (TicketMetric)</th><th>Pay up to</th><th>Profit</th></tr>` +
+      d.vivid.zones.flatMap(z => z.sections).map(s => {
+        const k = L.secKey(s.name), q = iq.get(k), t = tm.get(k);
+        const sold = q && q.qty >= 2 ? q.atp : t ? t.median : null;
+        const pay = L.payUpTo(s.nearby ?? s.min, sold, S.settings, s.side);
+        return `<tr><td>${esc(s.name)}${s.side ? ' <span class="tag warn">side of stage?</span>' : ''}</td><td>${s.listings}</td><td>${usd(s.min)} (${usd(s.minBuyer)})</td>
+          <td title="${esc((s.compared || []).join(', '))}">${usd(s.nearby)}${s.mirror ? ` <span class="tag">mirror ${esc(s.mirror.replace(/^.*?(\d+)$/, '$1'))}</span>` : ''}</td>
+          <td class="${!s.trust ? 'mid' : s.diff < -0.15 ? 'good' : ''}">${esc(s.verdict)}</td>
+          <td>${q ? `${q.qty} at ${usd(q.atp)}` : '–'}</td><td>${t ? `${t.qty} at ${usd(t.median)}` : '–'}</td><td>${usd(pay && pay.max)}</td>${profit(pay)}</tr>`;
+      }).join('') + '</table></div>';
+  } else h += '<p class="hint">Vivid has not been checked for this show yet. Press "Check this show".</p>';
+  if (d.zones && d.zones.data) h += `<h3>DataIQ totals: ${num(d.zones.data.total && d.zones.data.total.qty)} sold (pulled ${esc(new Date(d.zones.pulledAt).toLocaleString())})</h3><div class="scroll"><table><tr><th>Zone</th><th>Sold</th><th>Average price</th></tr>` +
+    d.zones.data.zones.map(z => `<tr><td>${esc(z.name)}</td><td>${num(z.qty)}</td><td>${usd(z.atp)}</td></tr>`).join('') + '</table></div>';
+  if (d.sales && d.sales.length) h += `<h3>Individual sales (TicketMetric, before fees): newest ${num(d.sales.length)}${d.salesTotal > d.sales.length ? ' of ' + num(d.salesTotal) : ''}</h3><div class="scroll"><table><tr><th>Date</th><th>Section</th><th>Row</th><th>Qty</th><th>Price each</th></tr>` +
+    d.sales.map(s => `<tr><td>${esc(s.date)}</td><td>${esc(s.section)}</td><td>${esc(s.row)}</td><td>${s.qty}</td><td>${usd(s.price)}</td></tr>`).join('') + '</table></div>';
+  else if (d.salesNote) h += `<p class="hint">TicketMetric: ${esc(d.salesNote)}.</p>`;
+  return h;
+}
+
+/* ---------- settings ---------- */
+function settingsHtml() {
+  const s = S.settings, a = S.runtime.accounts;
+  const num_ = (k, label, hint) => `<div class="field"><span>${label}${hint ? `<small>${hint}</small>` : ''}</span><input type="number" min="0" data-set="${k}" value="${s[k]}"></div>`;
+  const chk = (k, label, hint) => `<div class="field"><span>${label}${hint ? `<small>${hint}</small>` : ''}</span><input type="checkbox" data-set="${k}" ${s[k] ? 'checked' : ''}></div>`;
+  const acct = (k, name) => `<div class="field"><span>${name}<small>${a[k] === 'ok' ? 'Signed in' : a[k] === 'out' ? 'Signed out' : 'Not checked yet'}</small></span><span class="acct"><button data-act="signin" data-which="${k}">${a[k] === 'ok' ? 'Sign in again' : 'Sign in'}</button><button data-act="signout" data-which="${k}">Sign out</button></span></div>`;
+  return `<div class="dialog"><div class="dhead"><h2>Settings</h2><button data-act="closeSettings">Done</button></div>
+    <h3>Accounts</h3>${acct('dataiq', 'DataIQ')}${acct('tm', 'TicketMetric')}
+    <p class="hint">You type your password on the site's own sign-in page. Sift never sees or stores it.</p>
+    <h3>Your numbers</h3>
+    ${num_('fee', 'Selling fee %', 'Taken off the sale price')}${num_('cushion', 'Safety cushion %', 'Room for prices to slip')}
+    <h3>What counts as a pick</h3>
+    ${num_('min7', 'At least this many sold in 7 days')}${num_('minDays', 'Show is at least this many days away')}${num_('bigName', 'Call an act a big name after this many resales', 'Big names are hidden by default')}
+    <h3>How much each scan checks closely</h3>
+    ${num_('deepCount', 'Shows checked on Vivid', 'Top of your list')}${num_('salesCount', 'Shows with individual sales from TicketMetric')}${num_('autoPull', 'Fresh DataIQ section pulls', 'Each takes about a minute and uses your DataIQ allowance')}
+    <h3>Which ticket sites to identify</h3>
+    <div class="field"><span>${Object.keys(s.lists).map(m => `<label class="chk" style="display:inline-flex;margin-right:14px"><input type="checkbox" data-list="${esc(m)}" ${s.lists[m] ? 'checked' : ''}> ${esc(m)}</label>`).join('')}</span></div>
+    <h3>Automatic scans</h3>
+    <div class="field"><span>Scan on its own<small>Sift keeps running in the tray while this is on</small></span><select data-set="everyHours">${[[0, 'Off'], [3, 'Every 3 hours'], [6, 'Every 6 hours'], [12, 'Every 12 hours'], [24, 'Every day']].map(([v, t]) => `<option value="${v}" ${+s.everyHours === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+    ${chk('notify', 'Tell me about new strong picks')}${chk('startWithWindows', 'Start with Windows')}</div>`;
+}
+
+/* ---------- drawing everything ---------- */
+function visibleList() {
+  if (ui.tab === 'picks') return L.pickList(S, { site: ui.site, q: ui.q, sort: ui.sort });
+  return S.events.filter(e => S.watch[e.id]);
+}
+
+function render() {
+  if (!S) return;
+  const rt = S.runtime, set = S.settings;
+  // header
+  $('#scan').textContent = rt.active ? 'Stop' : 'Scan';
+  $('#scan').classList.toggle('stop', rt.active);
+  $('#scan').dataset.act = rt.active ? 'stop' : 'scan';
+  $('#scantext').textContent = rt.active ? (rt.text || 'Working…') : rt.text && /^(Checked|Section|Stopped|Done)/.test(rt.text) ? rt.text : S.lastScan ? `Last scan ${ago(S.lastScan)}` : 'Press Scan to look for shows';
+  $('#bar').classList.toggle('on', rt.active);
+  $('#barfill').style.width = (rt.pct || 0) + '%';
+  // banner
+  const need = [];
+  if (rt.accounts.dataiq === 'out') need.push('dataiq');
+  if (rt.accounts.tm === 'out') need.push('tm');
+  const b = $('#banner');
+  b.className = rt.error && !need.length ? 'err' : '';
+  b.innerHTML = need.length
+    ? need.map(k => `<span>${k === 'dataiq' ? 'DataIQ' : 'TicketMetric'} needs you to sign in.</span><button data-act="signin" data-which="${k}">Sign in</button>`).join(' ')
+    : rt.error ? esc(rt.error) : '';
+  // tabs and filters
+  document.querySelectorAll('#tabs [data-tab]').forEach(t => t.classList.toggle('on', t.dataset.tab === ui.tab));
+  $('#filters').hidden = ui.tab === 'saved';
+  $('#hideBig').checked = set.hideBig; $('#nosport').checked = set.nosport;
+  const sorts = ui.tab === 'soon' ? [['day', 'Soonest on sale'], ['score', 'Best first']] : [['score', 'Best first'], ['s7', 'Sold in 7 days'], ['s0', 'Sold today'], ['atp', 'Average sold price'], ['day', 'Show date']];
+  if (!sorts.some(x => x[0] === ui.sort)) ui.sort = sorts[0][0];
+  $('#sort').innerHTML = sorts.map(([v, t]) => `<option value="${v}" ${ui.sort === v ? 'selected' : ''}>${t}</option>`).join('');
+  // sites
+  const base = ui.tab === 'soon' ? S.upcoming : L.pickList(S, { site: 'All', q: ui.q });
+  const count = {}; for (const e of base) count[e.site] = (count[e.site] || 0) + 1;
+  $('#sites').innerHTML = ['All', ...L.SITES].filter(s => s === 'All' || count[s] || ui.site === s).map(s => `<button data-site="${s}" class="${ui.site === s ? 'on' : ''}">${s}<small>${s === 'All' ? num(base.length) : num(count[s] || 0)}</small></button>`).join('');
+  // list
+  const main = $('#list'), keep = main.scrollTop;
+  const more = n => n > ui.limit ? `<div class="empty"><button data-act="more">Show more (${num(n - ui.limit)} left)</button></div>` : '';
+  if (!S.lastScan && !S.events.length) {
+    const ok = k => rt.accounts[k] === 'ok' ? '✓ ' : '';
+    main.innerHTML = `<div class="welcome"><h2>Welcome to Sift</h2><p class="hint">Sift looks through every upcoming show for ones that are selling on resale but that most resellers haven't noticed.</p><ol>
+      <li>${ok('dataiq')}Sign in to DataIQ <button data-act="signin" data-which="dataiq">Sign in</button></li>
+      <li>${ok('tm')}Sign in to TicketMetric <button data-act="signin" data-which="tm">Sign in</button></li>
+      <li>Press <b>Scan</b> at the top. The first scan takes a few minutes.</li></ol></div>`;
+  } else if (ui.tab === 'soon') {
+    const list = soonList();
+    main.innerHTML = list.length ? soonGroups(list.slice(0, ui.limit * 2)).map(([t, items]) => `<div class="group">${t}</div>${items.map(soonCard).join('')}`).join('') : '<div class="empty">No upcoming on-sales found. Press Scan with TicketMetric signed in.</div>';
+  } else if (ui.tab === 'saved') {
+    const saved = S.events.filter(e => S.watch[e.id]);
+    const hid = [...Object.entries(S.hiddenArtists).map(([k, v]) => ['artist', k, v]), ...Object.entries(S.hiddenShows).map(([k, v]) => ['show', k, v])];
+    main.innerHTML = `<div class="group">Saved shows</div>${saved.length ? saved.map(pickCard).join('') : '<div class="empty">Press ☆ Save on a show to keep it here.</div>'}
+      <div class="group">Hidden</div>${hid.length ? `<div class="card" style="display:block"><table>${hid.map(([t, k, v]) => `<tr><td>${t}</td><td>${esc(v)}</td><td><button data-act="unhide" data-type="${t}" data-key="${esc(k)}">Show again</button></td></tr>`).join('')}</table></div>` : '<div class="hint">Nothing hidden.</div>'}`;
+  } else {
+    const list = visibleList();
+    main.innerHTML = list.length ? list.slice(0, ui.limit).map(pickCard).join('') + more(list.length) : '<div class="empty">No shows match these filters.</div>';
+  }
+  main.scrollTop = keep;
+  // drawer, settings, footer
+  const dr = $('#drawer'), open = ui.open && S.events.find(e => e.id === ui.open);
+  dr.hidden = !open;
+  if (open) { const t = dr.scrollTop; dr.dataset.id = open.id; dr.innerHTML = detail(open); dr.scrollTop = t; }
+  const md = $('#modal');
+  md.hidden = !ui.settings;
+  if (ui.settings && !md.contains(document.activeElement)) md.innerHTML = settingsHtml();
+  $('#foot').innerHTML = (Object.entries(rt.sources).map(([n, s]) => `<span><i class="dot ${s.state}"></i>${esc(n)}: ${esc(s.note)}</span>`).join('')) +
+    (rt.update ? `<span><i class="dot ok"></i>Updating to version ${esc(rt.update)}…</span>` : '') +
+    (S.lastScan ? `<span>Last scan ${esc(new Date(S.lastScan).toLocaleString())}</span>` : '');
+}
+
+/* ---------- events ---------- */
+function csvText() {
+  const list = ui.tab === 'soon' ? soonList() : visibleList();
+  const cols = ui.tab === 'soon' ? ['score', 'name', 'venue', 'city', 'day', 'market', 'sale', 'maxPrice', 'url'] : ['score', 'name', 'venue', 'city', 'state', 'day', 'site', 'radar', 's0', 's3', 's7', 'total', 'listed', 'getin', 'atp', 'url'];
+  const cell = v => { let s = String(v ?? ''); if (/^[=+\-@]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
+  return [cols.join(','), ...list.map(e => cols.map(c => cell(e[c])).join(','))].join('\n');
+}
+
+document.addEventListener('click', e => {
+  const t = e.target.closest('button'); if (!t || !S) return;
+  if (t.dataset.open) return call('open', t.dataset.open);
+  if (t.dataset.tab) { ui.tab = t.dataset.tab; ui.limit = 40; ui.open = null; return render(); }
+  if (t.dataset.site) { ui.site = t.dataset.site; ui.limit = 40; return render(); }
+  const act = t.dataset.act; if (!act) return;
+  const card = t.closest('[data-id]'), up = t.closest('[data-up]');
+  const id = card ? card.dataset.id : null;
+  const ev = id ? S.events.find(x => x.id === id) : null;
+  switch (act) {
+    case 'scan': case 'stop': return call(act);
+    case 'settings': ui.settings = true; $('#modal').innerHTML = settingsHtml(); return render();
+    case 'closeSettings': ui.settings = false; return render();
+    case 'signin': case 'signout': return call(act, t.dataset.which);
+    case 'more': ui.limit += 40; return render();
+    case 'csv': return call('saveCsv', csvText());
+    case 'close': ui.open = null; return render();
+    case 'details': ui.open = id; return render();
+    case 'watch': return call('watch', id);
+    case 'check': case 'pull': return call(act, id);
+    case 'unhide': return call('unhide', t.dataset.type, t.dataset.key);
+    case 'hideShow':
+      if (up) { const u = S.upcoming.find(x => upId(x) === up.dataset.up); return u && call('hideShow', up.dataset.up, `${u.name} · ${u.venue} · ${u.day}`); }
+      return ev && call('hideShow', ev.id, `${ev.name} · ${ev.venue} · ${ev.day}`);
+    case 'hideArtist': {
+      const x = ev || (up && S.upcoming.find(u => upId(u) === up.dataset.up));
+      return x && call('hideArtist', L.artistKey(x.name), x.name);
+    }
+  }
+});
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset.set) return call('setSetting', t.dataset.set, t.type === 'checkbox' ? t.checked : t.value);
+  if (t.dataset.list) return call('setList', t.dataset.list, t.checked);
+  if (t.hasAttribute('data-face')) return call('setFace', t.closest('[data-id]').dataset.id, t.value);
+  if (t.id === 'hideBig') return call('setSetting', 'hideBig', t.checked);
+  if (t.id === 'nosport') return call('setSetting', 'nosport', t.checked);
+  if (t.id === 'sort') { ui.sort = t.value; render(); }
+});
+$('#q').addEventListener('input', e => { ui.q = e.target.value; ui.limit = 40; render(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (ui.settings) ui.settings = false; else ui.open = null; render(); } });
+$('#modal').addEventListener('click', e => { if (e.target.id === 'modal') { ui.settings = false; render(); } });
+
+window.sift.on('state', s => { S = s; render(); });
+window.sift.state().then(s => { S = s; render(); });
+setInterval(() => { if (S && !S.runtime.active) render(); }, 60e3);

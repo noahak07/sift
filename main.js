@@ -1,0 +1,382 @@
+'use strict';
+const { app, BrowserWindow, ipcMain, session, shell, dialog, Notification, Tray, Menu, nativeImage } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const L = require('./lib.js');
+const src = require('./sources.js');
+const { ticketmetric } = require('./tm.js');
+const updater = require('./update.js');
+const VERSION = require('./package.json').version;
+
+if (process.env.SIFT_DATA) app.setPath('userData', process.env.SIFT_DATA);
+if (process.env.SIFT_TEST) {
+  app.commandLine.appendSwitch('host-resolver-rules', 'MAP dataiq-mirror.vercel.app 127.0.0.1:8443, MAP app.ticketmetric.io 127.0.0.1:8443, MAP www.vividseats.com 127.0.0.1:8443');
+  app.commandLine.appendSwitch('ignore-certificate-errors');
+}
+if (!app.requestSingleInstanceLock()) { app.quit(); }
+
+const TM_UPCOMING = src.ORIGIN.tm + '/dashboard/upcoming';
+const TM_SALES = src.ORIGIN.tm + '/dashboard/secondary-top-selling';
+const PART = { dataiq: 'persist:dataiq', tm: 'persist:tm', vivid: 'persist:vivid' };
+const DEFAULTS = {
+  fee: 3, cushion: 10, minDays: 14, min7: 10, bigName: 5000, hideBig: true, nosport: false,
+  deepCount: 12, salesCount: 8, autoPull: 3,
+  lists: { AXS: true, SeatGeek: true, Dice: true, AdmitOne: true, 'Primary Others': true, Ticketmaster: false },
+  everyHours: 0, startWithWindows: false, notify: true
+};
+const NUMERIC = ['fee', 'cushion', 'minDays', 'min7', 'bigName', 'deepCount', 'salesCount', 'autoPull', 'everyHours'];
+const BOOLEAN = ['hideBig', 'nosport', 'startWithWindows', 'notify'];
+
+let S = { settings: { ...DEFAULTS }, events: [], upcoming: [], details: {}, known: [], venueSites: {}, hiddenArtists: {}, hiddenShows: {}, watch: {}, faces: {}, lastScan: null };
+const rt = { active: false, text: '', pct: 0, sources: {}, accounts: { dataiq: 'unknown', tm: 'unknown' }, error: '', busy: {}, tick: 0 };
+const run = { stop: false, tmWin: null };
+let win = null, tray = null, quitting = false, artists = new Map();
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const log = (...a) => { if (process.env.SIFT_TEST) console.log('[sift]', ...a); };
+
+/* ---------- saving ---------- */
+const stateFile = () => path.join(app.getPath('userData'), 'sift.json');
+function loadState() {
+  let o = {};
+  try { o = JSON.parse(fs.readFileSync(stateFile(), 'utf8')); } catch { /* first run */ }
+  S = { ...S, ...o };
+  S.settings = { ...DEFAULTS, ...(o.settings || {}), lists: { ...DEFAULTS.lists, ...((o.settings || {}).lists || {}) } };
+}
+let saveTimer = null;
+function save() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 500); }
+function saveNow() {
+  try { const f = stateFile(), t = f + '.tmp'; fs.writeFileSync(t, JSON.stringify(S)); fs.renameSync(t, f); } catch (e) { log('save failed', e.message); }
+}
+
+/* ---------- telling the window ---------- */
+let pushTimer = null;
+function push() {
+  if (pushTimer) return;
+  pushTimer = setTimeout(() => {
+    pushTimer = null;
+    if (win && !win.isDestroyed()) win.webContents.send('state', snapshot());
+  }, 250);
+}
+const snapshot = () => ({ ...S, runtime: { active: rt.active, text: rt.text, pct: rt.pct, sources: rt.sources, accounts: rt.accounts, error: rt.error, busy: rt.busy, version: VERSION, update: rt.update || '' } });
+function prog(text, pct) { rt.text = text; if (pct != null) rt.pct = pct; push(); }
+function source(name, state, note) { rt.sources[name] = { state, note }; push(); }
+function account(which, state) { rt.accounts[which] = state; push(); }
+
+/* ---------- sessions and windows ---------- */
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/' + process.versions.chrome + ' Safari/537.36';
+const ses = which => { const s = session.fromPartition(PART[which]); s.setUserAgent(UA); return s; };
+
+async function hidden(which, url) {
+  const w = new BrowserWindow({ show: false, width: 1400, height: 1000, webPreferences: { partition: PART[which], backgroundThrottling: false, sandbox: true, contextIsolation: true } });
+  w.webContents.setUserAgent(UA);
+  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  w.webContents.setAudioMuted(true);
+  w.webContents.on('console-message', (e, level, message) => {
+    const m = typeof e.message === 'string' ? e.message : message;
+    if (typeof m === 'string' && m.startsWith('@@')) prog('TicketMetric: ' + m.slice(2));
+  });
+  if (url) { try { await w.loadURL(url); } catch (e) { if (!/ERR_ABORTED/.test(String(e))) { w.destroy(); throw e; } } }
+  return w;
+}
+
+async function tmRun(w, url, job) {
+  try { await w.loadURL(url); } catch (e) { if (!/ERR_ABORTED/.test(String(e))) throw e; }
+  await sleep(1200);
+  await w.webContents.executeJavaScript('window.__siftStop = false');
+  const work = w.webContents.executeJavaScript(`(${ticketmetric.toString()})(${JSON.stringify(job)})`, true);
+  const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('TicketMetric took too long')), 20 * 60e3));
+  return Promise.race([work, timeout]);
+}
+
+function signIn(which) {
+  const cfg = which === 'dataiq'
+    ? { url: src.ORIGIN.dataiq + '/', title: 'Sign in to DataIQ' }
+    : { url: src.ORIGIN.tm + '/authentication/login', title: 'Sign in to TicketMetric' };
+  const w = new BrowserWindow({ width: 520, height: 760, parent: win || undefined, title: cfg.title, autoHideMenuBar: true, webPreferences: { partition: PART[which], sandbox: true, contextIsolation: true } });
+  w.webContents.setUserAgent(UA);
+  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  w.loadURL(cfg.url).catch(() => {});
+  const check = async () => {
+    if (w.isDestroyed()) return;
+    let ok = false;
+    if (which === 'dataiq') ok = await src.dataiqSignedIn(ses('dataiq'));
+    else { try { const u = new URL(w.webContents.getURL()); ok = u.origin === src.ORIGIN.tm && !/\/authentication\//.test(u.pathname); } catch { ok = false; } }
+    if (ok && !w.isDestroyed()) { account(which, 'ok'); w.close(); }
+  };
+  const timer = setInterval(check, 2000);
+  w.on('closed', () => { clearInterval(timer); if (rt.accounts[which] !== 'ok') push(); });
+}
+
+/* ---------- reading TicketMetric ---------- */
+function mergeKnown(rows) {
+  const today = new Date().toISOString().slice(0, 10);
+  const map = new Map(S.known.map(k => [k.day + '|' + L.norm(k.venue) + '|' + L.artistKey(k.name), k]));
+  for (const k of rows) {
+    if (!k.day) continue;
+    const key = k.day + '|' + L.norm(k.venue) + '|' + L.artistKey(k.name);
+    const old = map.get(key) || {};
+    map.set(key, { ...old, ...k, url: k.url || old.url, sale: k.sale || old.sale });
+  }
+  S.known = [...map.values()].filter(k => k.day >= today);
+  const count = {};
+  for (const k of S.known) { const v = L.venueKey(k.venue, k.city); (count[v] = count[v] || {})[k.site] = ((count[v] || {})[k.site] || 0) + 1; }
+  const learned = {};
+  for (const [v, c] of Object.entries(count)) learned[v] = Object.entries(c).sort((a, b) => b[1] - a[1])[0][0];
+  S.venueSites = { ...Object.fromEntries(L.SEED_AXS.map(v => [v, 'AXS'])), ...S.venueSites, ...learned };
+}
+
+function scoreEvents(raw) {
+  artists = L.artistStats(raw);
+  const prev = new Map(S.events.map(e => [e.id, e]));
+  const first = !prev.size;
+  const out = [];
+  for (const e of raw) {
+    if (!(e.s7 >= 3 || e.s30 >= 10 || S.watch[e.id])) continue;
+    Object.assign(e, L.scoreEvent(e, artists.get(L.artistKey(e.name)), S.settings));
+    const old = prev.get(e.id);
+    e.isNew = !first && !old;
+    e.since = old ? e.total - old.total : null;
+    e.site = old ? old.site : 'Unknown'; e.siteHow = old ? old.siteHow : '';
+    if (old && old.url) e.url = old.url;
+    out.push(e);
+  }
+  S.events = out;
+  const keep = new Set(out.map(e => e.id));
+  for (const id of Object.keys(S.details)) if (!keep.has(id)) delete S.details[id];
+  retag();
+}
+function retag() {
+  L.tagSites(S.events, S.known, S.venueSites);
+  for (const u of S.upcoming) {
+    const a = artists.get(L.artistKey(u.name));
+    Object.assign(u, L.scoreUpcoming(u, a), { big: !!a && a.total >= S.settings.bigName });
+  }
+}
+
+async function readTicketmetric(w) {
+  const set = S.settings;
+  const markets = Object.keys(set.lists).filter(m => set.lists[m]);
+  const problems = [], found = [];
+  const out = () => { account('tm', 'out'); source('TicketMetric', 'bad', 'Sign in needed'); return false; };
+  prog('TicketMetric: upcoming sales…', 12);
+  let r = await tmRun(w, TM_UPCOMING, { kind: 'upcoming', maxPages: 20 });
+  if (r.error === 'signin') return out();
+  if (r.error) problems.push(r.error);
+  else {
+    S.upcoming = r.rows.map(u => ({ ...u, day: L.dayOf(u.date), site: L.siteName(u.market) }));
+    mergeKnown(S.upcoming.map(u => ({ name: u.name, venue: u.venue, city: u.city.split(',')[0], day: u.day, site: u.site, url: u.url, sale: u.sale })));
+  }
+  account('tm', 'ok');
+  for (let i = 0; i < markets.length && !run.stop; i++) {
+    const market = markets[i];
+    prog(`TicketMetric: finding ${market} shows…`, 18 + i * 6);
+    r = await tmRun(w, TM_SALES, { kind: 'marketList', market, maxPages: 20 });
+    if (r.error === 'signin') return out();
+    if (r.error) { problems.push(market + ': ' + r.error); continue; }
+    const site = market === 'Primary Others' ? 'Other' : market;
+    found.push(...r.rows.map(x => ({ name: x.name, venue: x.venue, city: x.city, day: L.dayOf(x.date), site })));
+    const want = Math.min(r.total || 0, 2000);
+    if (r.rows.length < want * 0.8) problems.push(`read ${r.rows.length} of ${want} ${market} shows`);
+  }
+  mergeKnown(found);
+  retag();
+  source('TicketMetric', problems.length ? 'bad' : 'ok', problems.length ? problems[0] : `${found.length + S.upcoming.length} shows matched to a ticket site`);
+  return true;
+}
+
+/* ---------- looking closely at a few shows ---------- */
+const picks = () => L.pickList(S, { site: 'All', q: '' });
+
+async function deepCheck(list, w, opts = {}) {
+  const det = id => (S.details[id] = S.details[id] || {});
+  const dq = ses('dataiq');
+  prog('DataIQ: section sales…', 62);
+  const zones = await src.dataiqZones(dq, list.map(e => e.id));
+  for (const [id, z] of Object.entries(zones)) det(id).zones = z;
+  push();
+
+  const withVivid = list.filter(e => e.vsId);
+  if (withVivid.length && !run.stop) {
+    prog('Vivid: reading listings…', 68);
+    const r = await src.vividCollect(ses('vivid'), url => hidden('vivid', url), withVivid.map(e => e.vsId), t => prog(t, 72), () => run.stop);
+    for (const e of withVivid) if (r.out[e.vsId]) { const d = det(e.id); d.vivid = L.analyzeSections(r.out[e.vsId]); d.checked = Date.now(); }
+    source('Vivid', r.error ? 'bad' : 'ok', r.error || `${Object.keys(r.out).length} shows checked`);
+    save(); push();
+  }
+
+  const salesList = list.slice(0, opts.salesCount ?? S.settings.salesCount);
+  if (salesList.length && w && !run.stop && rt.accounts.tm !== 'out') {
+    prog('TicketMetric: individual sales…', 80);
+    const r = await tmRun(w, TM_SALES, { kind: 'sales', salePages: 5, events: salesList.map(e => ({ key: e.id, name: e.name, venue: e.venue, city: e.city, day: e.day })) });
+    if (r.error) { if (r.error === 'signin') account('tm', 'out'); source('TicketMetric sales', 'bad', r.error === 'signin' ? 'Sign in needed' : r.error); }
+    else {
+      let n = 0;
+      for (const e of salesList) {
+        const got = r.results[e.id]; if (!got) continue;
+        const d = det(e.id); d.sales = got.sales; d.salesTotal = got.totalRows; d.salesNote = got.note || ''; d.seatgeek = got.seatgeek; n += got.sales.length;
+        if (got.url && got.market) { e.site = L.siteName(got.market); e.siteHow = 'confirmed'; e.url = got.url; mergeKnown([{ name: e.name, venue: e.venue, city: e.city, day: e.day, site: e.site, url: got.url }]); }
+      }
+      source('TicketMetric sales', 'ok', `${n} individual sales`);
+    }
+    save(); push();
+  }
+
+  const pullCount = opts.pull ?? S.settings.autoPull;
+  const stale = list.filter(e => !(S.details[e.id] && S.details[e.id].zones && Date.now() - S.details[e.id].zones.pulledAt < 36e5 * 12)).slice(0, pullCount);
+  for (let i = 0; i < stale.length && !run.stop; i++) {
+    prog(`DataIQ: fresh section sales ${i + 1} of ${stale.length} (about a minute each)…`, 88 + i);
+    const r = await src.dataiqPull(dq, stale[i].id, stale[i].name, () => run.stop);
+    if (r.zone) det(stale[i].id).zones = r.zone;
+    push();
+    if (r.error && /limit|allowed|quiet|queue|wait|hour|day/i.test(r.error)) { source('DataIQ pulls', 'bad', r.error); break; }
+  }
+  save();
+}
+
+/* ---------- a scan ---------- */
+async function scan(auto) {
+  if (rt.active) return;
+  rt.active = true; run.stop = false; rt.error = ''; rt.sources = {}; rt.pct = 1; rt.busy = {};
+  let w = null;
+  const had = new Set(S.events.map(e => e.id));
+  try {
+    prog('Reading DataIQ…', 2);
+    let r;
+    try { r = await src.dataiqCollect(ses('dataiq'), t => prog(t, 6)); } catch (e) { r = { error: 'Could not reach DataIQ: ' + e.message }; }
+    if (r.error === 'signin') { account('dataiq', 'out'); throw new Error('Sign in to DataIQ to start.'); }
+    if (r.error) throw new Error(r.error);
+    account('dataiq', 'ok');
+    source('DataIQ', 'ok', `${r.events.length.toLocaleString('en-US')} shows`);
+    scoreEvents(r.events);
+    S.lastScan = Date.now(); save(); push();
+
+    try {
+      w = await hidden('tm'); run.tmWin = w;
+      if (!run.stop) await readTicketmetric(w);
+    } catch (e) { source('TicketMetric', 'bad', e.message); }
+    retag();
+    save(); push();
+
+    if (!run.stop && S.settings.deepCount > 0) await deepCheck(picks().slice(0, S.settings.deepCount), w);
+    prog(run.stop ? 'Stopped.' : 'Done.', 100);
+    if (!run.stop && (auto || !win || !win.isFocused()) && S.settings.notify && Notification.isSupported()) {
+      const fresh = picks().filter(e => !had.has(e.id) && e.score >= 75).length;
+      if (fresh) new Notification({ title: 'Sift', body: `${fresh} new strong pick${fresh > 1 ? 's' : ''} found.` }).show();
+    }
+  } catch (e) {
+    rt.error = e.message; prog('', 0);
+  } finally {
+    if (w && !w.isDestroyed()) w.destroy();
+    rt.active = false; rt.busy = {}; save(); push();
+  }
+}
+
+async function checkOne(id) {
+  const e = S.events.find(x => x.id === id);
+  if (!e || rt.active) return;
+  rt.active = true; run.stop = false; rt.busy = { [id]: 'check' }; rt.error = ''; push();
+  let w = null;
+  try { w = await hidden('tm'); run.tmWin = w; await deepCheck([e], w, { salesCount: 1, pull: 0 }); prog('Checked ' + e.name + '.', 100); }
+  catch (x) { rt.error = x.message; }
+  finally { if (w && !w.isDestroyed()) w.destroy(); rt.active = false; rt.busy = {}; save(); push(); }
+}
+async function pullOne(id) {
+  const e = S.events.find(x => x.id === id);
+  if (!e || rt.busy[id]) return;
+  rt.busy[id] = 'pull'; rt.error = ''; prog('DataIQ: getting fresh section sales (about a minute)…', null); push();
+  try {
+    const r = await src.dataiqPull(ses('dataiq'), id, e.name, () => false);
+    if (r.zone) (S.details[id] = S.details[id] || {}).zones = r.zone;
+    if (r.error) rt.error = r.error;
+    prog(r.error ? '' : 'Section sales updated.', null);
+  } catch (x) { rt.error = x.message; }
+  delete rt.busy[id]; save(); push();
+}
+
+/* ---------- what the window can ask for ---------- */
+const safeHttps = u => { try { const x = new URL(u); return x.protocol === 'https:' ? x.href : null; } catch { return null; } };
+const actions = {
+  scan: () => { scan(false); },
+  stop: () => { run.stop = true; prog('Stopping…'); if (run.tmWin && !run.tmWin.isDestroyed()) run.tmWin.webContents.executeJavaScript('window.__siftStop = true').catch(() => {}); },
+  check: id => checkOne(String(id)),
+  pull: id => pullOne(String(id)),
+  signin: which => { if (which === 'dataiq' || which === 'tm') signIn(which); },
+  signout: async which => {
+    if (which !== 'dataiq' && which !== 'tm') return;
+    await ses(which).clearStorageData(); account(which, 'out');
+  },
+  watch: id => { id = String(id); S.watch[id] ? delete S.watch[id] : S.watch[id] = true; save(); push(); },
+  hideShow: (id, label) => { S.hiddenShows[String(id)] = String(label).slice(0, 200); save(); push(); },
+  hideArtist: (key, label) => { S.hiddenArtists[String(key)] = String(label).slice(0, 200); save(); push(); },
+  unhide: (type, key) => { delete (type === 'artist' ? S.hiddenArtists : S.hiddenShows)[String(key)]; save(); push(); },
+  setFace: (id, v) => { v = Number(v); v > 0 ? S.faces[String(id)] = v : delete S.faces[String(id)]; save(); push(); },
+  setSetting: (key, v) => {
+    if (NUMERIC.includes(key)) S.settings[key] = Math.max(0, Number(v) || 0);
+    else if (BOOLEAN.includes(key)) S.settings[key] = !!v;
+    else return;
+    if (key === 'startWithWindows') app.setLoginItemSettings({ openAtLogin: !!v });
+    save(); push();
+  },
+  setList: (name, v) => { if (name in S.settings.lists) { S.settings.lists[name] = !!v; save(); push(); } },
+  open: url => { const u = safeHttps(url); if (u) shell.openExternal(u); },
+  saveCsv: async text => {
+    const r = await dialog.showSaveDialog(win, { defaultPath: 'sift-picks.csv', filters: [{ name: 'CSV', extensions: ['csv'] }] });
+    if (!r.canceled && r.filePath) fs.writeFileSync(r.filePath, String(text));
+  }
+};
+
+/* ---------- the window ---------- */
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1280, height: 860, minWidth: 900, minHeight: 600, backgroundColor: '#0b0f14', title: 'Sift', icon: path.join(__dirname, 'icon.png'), autoHideMenuBar: true,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false }
+  });
+  Menu.setApplicationMenu(null);
+  win.loadFile(path.join(__dirname, 'ui', 'index.html'));
+  win.webContents.setWindowOpenHandler(({ url }) => { const u = safeHttps(url); if (u) shell.openExternal(u); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', e => e.preventDefault());
+  win.on('close', e => {
+    if (!quitting && S.settings.everyHours > 0) { e.preventDefault(); win.hide(); }
+  });
+  win.on('closed', () => { win = null; });
+}
+function showWindow() { if (!win) createWindow(); win.show(); win.focus(); }
+
+ipcMain.handle('state', e => (win && e.sender === win.webContents ? snapshot() : null));
+ipcMain.handle('call', async (e, name, args) => {
+  if (!win || e.sender !== win.webContents || !Object.prototype.hasOwnProperty.call(actions, name) || !Array.isArray(args)) return null;
+  return actions[name](...args);
+});
+
+async function checkUpdate() {
+  if (rt.update) return;
+  try {
+    const v = await updater.check(VERSION, app.getPath('userData'), process.env.SIFT_UPDATE_URL || undefined);
+    if (v) { rt.update = v; log('update ready', v); push(); if (!rt.active) setTimeout(restartForUpdate, 1500); }
+  } catch (e) { log('update check failed', e.message); }
+}
+function restartForUpdate() { if (rt.active) return; quitting = true; saveNow(); app.relaunch(); app.exit(0); }
+
+app.on('second-instance', showWindow);
+app.on('before-quit', () => { quitting = true; saveNow(); });
+app.on('window-all-closed', () => { if (quitting || S.settings.everyHours <= 0) app.quit(); });
+
+app.whenReady().then(async () => {
+  loadState();
+  for (const k of Object.keys(PART)) ses(k);
+  if (process.env.SIFT_TEST_COOKIES) {
+    for (const [which, name] of [['dataiq', 'sess'], ['tm', 'tm']]) {
+      const origin = which === 'dataiq' ? src.ORIGIN.dataiq : src.ORIGIN.tm;
+      await ses(which).cookies.set({ url: origin, name, value: '1', expirationDate: Date.now() / 1000 + 3600 });
+    }
+  }
+  createWindow();
+  try { tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'icon.png')).resize({ width: 16, height: 16 })); tray.setToolTip('Sift'); tray.on('click', showWindow); tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Open Sift', click: showWindow }, { label: 'Scan now', click: () => scan(true) }, { type: 'separator' }, { label: 'Quit', click: () => { quitting = true; app.quit(); } }])); } catch { /* no tray here */ }
+  src.dataiqSignedIn(ses('dataiq')).then(ok => account('dataiq', ok ? 'ok' : 'out'));
+  if (!process.env.SIFT_NO_UPDATE) { setTimeout(checkUpdate, 4000); setInterval(checkUpdate, 6 * 36e5); }
+  setInterval(() => {
+    if (rt.update && !rt.active) restartForUpdate();
+    const h = S.settings.everyHours;
+    if (h > 0 && !rt.active && Date.now() - (S.lastScan || 0) >= h * 36e5) scan(true);
+  }, 60e3);
+});
