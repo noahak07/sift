@@ -58,6 +58,7 @@ function pickCard(e) {
   const warn = [...e.warn];
   const pays = zoneRows(e).filter(r => r.pay && r.proof).slice(0, 2);
   const link = https(e.url);
+  const find = L.searchUrl(e);
   return `<article class="card" data-id="${esc(e.id)}">
     <div class="scorebox"><div class="ring ${cls}" style="--p:${e.score}"><span>${e.score}</span></div><span class="tier">${label}</span></div>
     <div class="body">
@@ -77,7 +78,7 @@ function pickCard(e) {
       ${pays.length ? `<div class="pay"><small>Pay up to</small>${pays.map(r => `<b>${usd(r.pay.max)}</b> <small style="display:inline">${esc(r.z.name)}</small>`).join('<br>')}</div>` : '<div class="pay"><small>Open for exact prices</small></div>'}
       <div class="btns">
         <button data-act="details" ${busy ? 'disabled' : ''}>${busy ? 'Working…' : 'Details'}</button>
-        ${link ? `<button data-open="${esc(link)}">Buy page ↗</button>` : `<button data-act="check" ${busy ? 'disabled' : ''} title="Looks the buy page up on TicketMetric">Find link</button>`}
+        ${link ? `<button data-open="${esc(link)}">Buy page ↗</button>` : `<button data-open="${esc(find)}" title="Opens a search for this show on ${esc(e.site === 'Unknown' ? 'Google' : e.site)}">Search ${esc(e.site === 'Unknown' ? 'web' : e.site)} ↗</button>`}
       </div>
       <div class="btns">
         <button data-act="watch">${S.watch[e.id] ? '★ Saved' : '☆ Save'}</button>
@@ -123,7 +124,7 @@ function detail(e) {
   const profit = p => face > 0 && p ? `<td class="${p.max > face ? 'good' : 'bad'}">${usd(p.max - face)} (${Math.round((p.max - face) / face * 100)}%)</td>` : '<td>–</td>';
   let h = `<div class="dhead"><div><h2>${esc(e.name)}</h2><div class="meta">${esc(e.venue)} · ${esc(e.city)} · ${esc(fmtDay(e.day))} · ${esc(e.site)}</div></div><button data-act="close">✕ Close</button></div>
     <div class="btns" style="justify-content:flex-start;margin-top:12px">
-      ${primary ? `<button data-open="${esc(primary)}">Open ${esc(e.site)} page ↗</button>` : `<button data-open="https://www.google.com/search?q=${encodeURIComponent(e.name + ' ' + e.venue + ' ' + e.day + ' tickets')}">Search for the ticket page ↗</button>`}
+      ${primary ? `<button data-open="${esc(primary)}">Open ${esc(e.site)} page ↗</button>` : `<button data-open="${esc(L.searchUrl(e))}">Search for the ticket page ↗</button><button data-act="check" ${busy ? 'disabled' : ''}>Find exact page</button>`}
       ${e.vsId ? `<button data-open="https://www.vividseats.com/tickets/production/${encodeURIComponent(e.vsId)}">Vivid ↗</button>` : ''}
       ${https(d.seatgeek) ? `<button data-open="${esc(d.seatgeek)}">SeatGeek ↗</button>` : ''}
       <button data-act="check" ${busy ? 'disabled' : ''}>${busy === 'check' ? 'Checking…' : d.checked ? 'Check again' : 'Check this show'}</button>

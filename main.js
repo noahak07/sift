@@ -20,7 +20,7 @@ const TM_SALES = src.ORIGIN.tm + '/dashboard/secondary-top-selling';
 const PART = { dataiq: 'persist:dataiq', tm: 'persist:tm', vivid: 'persist:vivid' };
 const DEFAULTS = {
   fee: 3, cushion: 10, minDays: 14, min7: 10, bigName: 5000, hideBig: true, nosport: false,
-  deepCount: 12, salesCount: 8, autoPull: 3, linkCount: 25,
+  deepCount: 12, salesCount: 8, autoPull: 3, linkCount: 60,
   lists: { AXS: true, SeatGeek: true, Dice: true, AdmitOne: true, 'Primary Others': true, Ticketmaster: false },
   everyHours: 0, startWithWindows: false, notify: true
 };
@@ -310,18 +310,22 @@ async function deepCheck(list, w, opts = {}) {
 async function findLinks(w, limit) {
   const need = picks().filter(e => !e.url && !(S.details[e.id] && S.details[e.id].linkTried && Date.now() - S.details[e.id].linkTried < 36e5 * 24)).slice(0, limit);
   if (!need.length || !w || run.stop || rt.accounts.tm === 'out') return;
-  prog(`TicketMetric: finding ticket pages for ${need.length} shows…`, 90);
-  const r = await tmRun(w, TM_SALES, { kind: 'sales', salePages: 0, events: need.map(e => ({ key: e.id, name: e.name, venue: e.venue, city: e.city, day: e.day })) });
-  if (r.error) { if (r.error === 'signin') account('tm', 'out'); return; }
-  let n = 0;
-  for (const e of need) {
-    const got = r.results[e.id]; if (!got) continue;
-    (S.details[e.id] = S.details[e.id] || {}).linkTried = Date.now();
-    if (got.seatgeek) S.details[e.id].seatgeek = got.seatgeek;
-    if (got.url && got.market) { e.site = L.siteName(got.market); e.siteHow = 'confirmed'; e.url = got.url; n++; mergeKnown([{ name: e.name, venue: e.venue, city: e.city, day: e.day, site: e.site, url: got.url }]); }
+  let n = 0, done = 0;
+  for (let i = 0; i < need.length && !run.stop; i += 8) {   // small batches so progress is kept even if the scan is stopped
+    const part = need.slice(i, i + 8);
+    prog(`TicketMetric: finding ticket pages (${done} of ${need.length})…`, 90 + Math.min(8, Math.round(done / need.length * 8)));
+    const r = await tmRun(w, TM_SALES, { kind: 'sales', salePages: 0, events: part.map(e => ({ key: e.id, name: e.name, venue: e.venue, city: e.city, day: e.day })) });
+    if (r.error) { if (r.error === 'signin') account('tm', 'out'); source('Ticket pages', 'bad', r.error === 'signin' ? 'Sign in needed' : r.error); return; }
+    for (const e of part) {
+      const got = r.results[e.id]; if (!got) continue;
+      (S.details[e.id] = S.details[e.id] || {}).linkTried = Date.now();
+      if (got.seatgeek) S.details[e.id].seatgeek = got.seatgeek;
+      if (got.url && got.market) { e.site = L.siteName(got.market); e.siteHow = 'confirmed'; e.url = got.url; n++; mergeKnown([{ name: e.name, venue: e.venue, city: e.city, day: e.day, site: e.site, url: got.url }]); }
+    }
+    done += part.length;
+    source('Ticket pages', 'ok', `${n} found, ${done} of ${need.length} looked up`);
+    save(); push();
   }
-  source('Ticket pages', 'ok', `found ${n} of ${need.length}`);
-  save(); push();
 }
 
 /* ---------- a scan ---------- */

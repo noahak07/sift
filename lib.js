@@ -270,6 +270,18 @@ function pickList(S, f) {
   return list.sort(k === 'day' ? (a, b) => a.day.localeCompare(b.day) : (a, b) => (b[k] ?? -1) - (a[k] ?? -1));
 }
 
-const api = { pickList, SITES, SEED_AXS, norm, artistKey, overlap, isParking, isSports, dayOf, siteName, sameEvent, venueKey, tagSites, artistStats, scoreEvent, scoreUpcoming, analyzeSections, secKey, payUpTo, summarizeSales, median, zoneRank };
+// A search link that lands on the right ticket site for a show whose exact page we do not have yet.
+function searchUrl(e) {
+  const q = encodeURIComponent(e.name || '');
+  switch (e.site) {
+    case 'AXS': return 'https://www.axs.com/search?q=' + q;
+    case 'Ticketmaster': return 'https://www.ticketmaster.com/search?q=' + q;
+    case 'SeatGeek': return 'https://seatgeek.com/search?search=' + q;
+    case 'Dice': return 'https://dice.fm/search?q=' + q;
+    default: return 'https://www.google.com/search?q=' + encodeURIComponent(`${e.name} ${e.venue} ${e.day} tickets`);
+  }
+}
+
+const api = { searchUrl, pickList, SITES, SEED_AXS, norm, artistKey, overlap, isParking, isSports, dayOf, siteName, sameEvent, venueKey, tagSites, artistStats, scoreEvent, scoreUpcoming, analyzeSections, secKey, payUpTo, summarizeSales, median, zoneRank };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Lib = api;
 })(typeof self !== 'undefined' ? self : this);
