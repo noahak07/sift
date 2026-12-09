@@ -2,7 +2,7 @@
 (function (root) {
 'use strict';
 
-const SITES = ['Ticketmaster', 'AXS', 'SeatGeek', 'Dice', 'AdmitOne', 'Other', 'Unknown'];
+const SITES = ['Ticketmaster', 'AXS', 'SeatGeek', 'Dice', 'AdmitOne', 'Eventim', 'Other', 'Unknown'];
 
 // AXS venues seen on TicketMetric's AXS lists. Used only as a "likely" guess; the list grows with each run.
 const SEED_AXS = [
@@ -59,6 +59,7 @@ function siteName(s) {
   if (/seatgeek/.test(t)) return 'SeatGeek';
   if (/\bdice\b/.test(t)) return 'Dice';
   if (/admit ?one/.test(t)) return 'AdmitOne';
+  if (/eventim/.test(t)) return 'Eventim';
   return t ? 'Other' : 'Unknown';
 }
 
@@ -301,6 +302,7 @@ function searchUrl(e) {
     case 'Ticketmaster': return 'https://www.ticketmaster.com/search?q=' + q;
     case 'SeatGeek': return 'https://seatgeek.com/search?search=' + q;
     case 'Dice': return 'https://dice.fm/search?q=' + q;
+    case 'Eventim': return 'https://www.eventim.us/search/?searchterm=' + q;
     default: return 'https://www.google.com/search?q=' + encodeURIComponent(`${e.name} ${e.venue} ${e.day} tickets`);
   }
 }

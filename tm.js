@@ -186,7 +186,7 @@ async function ticketmetric(job) {
       await waitFor(() => { const s = linkSig(); return s && s !== oldLinks; }, job.salePages > 0 ? 4000 : 9000);
       // Choose the primary ticket seller from the "View on ..." links. Resale sites are never the answer.
       const RESALE = /stubhub|seatgeek|vivid|tickpick|gametime|viagogo|ticketnetwork|ticketsmarter|ticketliquidator|flashseats|razorgator|ticketcity|tickets-center|ticketsearch|ticketsnow/i;
-      const PRIMARY = [[/axs\.com/i, 'AXS'], [/dice\.fm/i, 'Dice'], [/admitone/i, 'AdmitOne'], [/etix\.com/i, 'Etix'], [/ticketweb/i, 'TicketWeb'], [/seetickets|see\.tickets/i, 'See Tickets'], [/tixr\.com/i, 'Tixr'], [/eventbrite/i, 'Eventbrite'], [/universe\.com/i, 'Universe'], [/(ticketmaster|livenation)\.com/i, 'Ticketmaster']];
+      const PRIMARY = [[/axs\.com/i, 'AXS'], [/dice\.fm/i, 'Dice'], [/admitone/i, 'AdmitOne'], [/etix\.com/i, 'Etix'], [/eventim\.(us|com)/i, 'Eventim'], [/ticketweb/i, 'TicketWeb'], [/seetickets|see\.tickets/i, 'See Tickets'], [/tixr\.com/i, 'Tixr'], [/eventbrite/i, 'Eventbrite'], [/universe\.com/i, 'Universe'], [/(ticketmaster|livenation)\.com/i, 'Ticketmaster']];
       const cands = viewLinks().filter(a => !RESALE.test(a.href) && !RESALE.test(nameOf(a)));
       let link = null, label = '';
       for (const [re, name] of PRIMARY) { const hit = cands.find(a => re.test(a.href)); if (hit) { link = hit; label = name; break; } }

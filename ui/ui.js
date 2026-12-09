@@ -73,6 +73,7 @@ function siteButtons(e) {
   const site = e.site === 'Unknown' ? '' : e.site;
   if (link) out.push(logoBtn(site || 'Ticket page', link, 'Open the ' + (site || 'ticket') + ' page'));
   else out.push(logoBtn(site || 'Web', L.searchUrl(e), 'Search for this show on ' + (site || 'Google') + ' (exact page not found yet)', true));
+  if (!link) out.push(`<button data-act="find" ${S.runtime.busy[e.id] ? 'disabled' : ''} title="Looks this show up on TicketMetric to find its real ticket page">${S.runtime.busy[e.id] === 'find' ? 'Looking…' : 'Find primary'}</button>`);
   if (e.vsId) out.push(logoBtn('Vivid', 'https://www.vividseats.com/tickets/production/' + encodeURIComponent(e.vsId), 'Open on Vivid Seats'));
   if (e.site === 'SeatGeek' && https(d.seatgeek)) out.push(logoBtn('SeatGeek', d.seatgeek, 'Open on SeatGeek'));
   return out.join('');
@@ -314,7 +315,7 @@ document.addEventListener('click', async e => {
     case 'toggleSales': ui.salesOpen[id] = !ui.salesOpen[id]; return render();
     case 'csv': return call('saveCsv', csvText());
     case 'watch': S.watch[id] ? delete S.watch[id] : S.watch[id] = true; ver++; render(); return call('watch', id);
-    case 'check': case 'pull': return call(act, id);
+    case 'check': case 'pull': case 'find': return call(act, id);
     case 'unhide': delete (t.dataset.type === 'artist' ? S.hiddenArtists : S.hiddenShows)[t.dataset.key]; ver++; render(); return call('unhide', t.dataset.type, t.dataset.key);
     case 'hideShow':
       if (up) { const u = S.upcoming.find(x => upId(x) === up.dataset.up); if (!u) return; const lab = `${u.name} · ${u.venue} · ${u.day}`; S.hiddenShows[up.dataset.up] = lab; ver++; render(); return call('hideShow', up.dataset.up, lab); }

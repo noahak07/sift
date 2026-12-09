@@ -425,6 +425,27 @@ async function scan(auto) {
   }
 }
 
+// "Find primary": look up just this show's ticket page on TicketMetric.
+async function findOne(id) {
+  const e = S.events.find(x => x.id === id);
+  if (!e || rt.active) return;
+  rt.active = true; run.stop = false; rt.busy = { [id]: 'find' }; rt.error = ''; prog('Looking for the ticket page for ' + e.name + '…', null); push();
+  let w = null, found = false;
+  try {
+    w = await hidden('tm'); run.tmWin = w;
+    const fatal = await tmParallel(w, [e], 0, 1, (part, r) => {
+      const got = r.results[e.id]; if (!got) return;
+      (S.details[e.id] = S.details[e.id] || {}).linkTried = Date.now();
+      if (got.url && got.market && okLink(e, got)) { e.site = L.siteName(got.market); e.siteHow = 'confirmed'; e.url = got.url; e.urlFallback = false; found = true; mergeKnown([{ name: e.name, venue: e.venue, city: e.city, day: e.day, site: e.site, url: got.url }]); }
+      else log('find primary', e.name, '|', e.venue, '|', e.day, '|', got.note || 'no link', '|', got.seen || '');
+    });
+    if (fatal === 'signin') { account('tm', 'out'); rt.error = 'TicketMetric needs you to sign in.'; }
+    else if (fatal) rt.error = fatal;
+    else prog(found ? 'Found the ' + e.site + ' page for ' + e.name + '.' : 'No ticket page found on TicketMetric for ' + e.name + '.', 100);
+  } catch (x) { rt.error = x.message; }
+  finally { if (w && !w.isDestroyed()) w.destroy(); closeWins(); rt.active = false; rt.busy = {}; save(); push(); }
+}
+
 async function checkOne(id) {
   const e = S.events.find(x => x.id === id);
   if (!e || rt.active) return;
@@ -450,7 +471,7 @@ async function pullOne(id) {
 /* ---------- what the window can ask for ---------- */
 const safeHttps = u => { try { const x = new URL(u); return x.protocol === 'https:' ? x.href : null; } catch { return null; } };
 // Site icons for the buy buttons: fetched once from each site's favicon and kept on this PC.
-const LOGO_HOSTS = { AXS: 'axs.com', Ticketmaster: 'ticketmaster.com', SeatGeek: 'seatgeek.com', Dice: 'dice.fm', AdmitOne: 'admitone.com', Vivid: 'vividseats.com', Etix: 'etix.com', TicketWeb: 'ticketweb.com', 'See Tickets': 'seetickets.us', Tixr: 'tixr.com', Eventbrite: 'eventbrite.com', Universe: 'universe.com' };
+const LOGO_HOSTS = { AXS: 'axs.com', Ticketmaster: 'ticketmaster.com', SeatGeek: 'seatgeek.com', Dice: 'dice.fm', AdmitOne: 'admitone.com', Eventim: 'eventim.us', Vivid: 'vividseats.com', Etix: 'etix.com', TicketWeb: 'ticketweb.com', 'See Tickets': 'seetickets.us', Tixr: 'tixr.com', Eventbrite: 'eventbrite.com', Universe: 'universe.com' };
 const logosFile = () => path.join(app.getPath('userData'), 'logos.json');
 let logos = {};
 const logosReady = (async () => {
@@ -481,6 +502,7 @@ const actions = {
   scan: () => { scan(false); },
   stop: () => { run.stop = true; prog('Stopping…'); for (const x of [run.tmWin, ...run.wins]) if (x && !x.isDestroyed()) x.webContents.executeJavaScript('window.__siftStop = true').catch(() => {}); },
   check: id => checkOne(String(id)),
+  find: id => findOne(String(id)),
   openLog: () => { try { fs.appendFileSync(logFile(), ''); shell.showItemInFolder(logFile()); } catch { /* ignore */ } },
   checkUpdate: async () => {
     rt.updateNote = 'Checking…'; push();
