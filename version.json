@@ -1,5 +1,5 @@
 {
- "version": "1.0.2",
+ "version": "1.0.3",
  "files": [
   {
    "path": "icon.ico",
@@ -15,11 +15,11 @@
   },
   {
    "path": "main.js",
-   "sha256": "5be56e57d63693bfcf9347303a79c36d7a9ba46f2bf7bbcab93b5f873df57729"
+   "sha256": "1019258f157d919e513706c69007d7221cb61de2d6c5bbabc30dec1d2f7023d2"
   },
   {
    "path": "package.json",
-   "sha256": "a9b9bd5e2fa384b08a89f611044655d10217dedf55205e49a358cd055092e432"
+   "sha256": "c1e05e2d1ede4ba4835e642dd82f083fe6a8ba1f01ed6ffe96c6e1fb59697140"
   },
   {
    "path": "preload.js",
@@ -47,7 +47,7 @@
   },
   {
    "path": "ui/ui.js",
-   "sha256": "e3715c170e124ac2aaee97e13fb12f8cea74c173130952ea2efe1802a83f763c"
+   "sha256": "8673440c57831d798d41442dddf85e07cd503f95250d9405790bedb9a279a1d4"
   }
  ]
 }

@@ -77,7 +77,7 @@ function pickCard(e) {
       ${pays.length ? `<div class="pay"><small>Pay up to</small>${pays.map(r => `<b>${usd(r.pay.max)}</b> <small style="display:inline">${esc(r.z.name)}</small>`).join('<br>')}</div>` : '<div class="pay"><small>Open for exact prices</small></div>'}
       <div class="btns">
         <button data-act="details" ${busy ? 'disabled' : ''}>${busy ? 'Working…' : 'Details'}</button>
-        ${link ? `<button data-open="${esc(link)}">Buy page ↗</button>` : ''}
+        ${link ? `<button data-open="${esc(link)}">Buy page ↗</button>` : `<button data-act="check" ${busy ? 'disabled' : ''} title="Looks the buy page up on TicketMetric">Find link</button>`}
       </div>
       <div class="btns">
         <button data-act="watch">${S.watch[e.id] ? '★ Saved' : '☆ Save'}</button>
@@ -159,18 +159,23 @@ function settingsHtml() {
   const s = S.settings, a = S.runtime.accounts;
   const num_ = (k, label, hint) => `<div class="field"><span>${label}${hint ? `<small>${hint}</small>` : ''}</span><input type="number" min="0" data-set="${k}" value="${s[k]}"></div>`;
   const chk = (k, label, hint) => `<div class="field"><span>${label}${hint ? `<small>${hint}</small>` : ''}</span><input type="checkbox" data-set="${k}" ${s[k] ? 'checked' : ''}></div>`;
-  const acct = (k, name) => `<div class="field"><span>${name}<small>${a[k] === 'ok' ? 'Signed in' : a[k] === 'out' ? 'Signed out' : 'Not checked yet'}</small></span><span class="acct"><button data-act="signin" data-which="${k}">${a[k] === 'ok' ? 'Sign in again' : 'Sign in'}</button><button data-act="signout" data-which="${k}">Sign out</button></span></div>`;
+  const sv = S.runtime.saved || {};
+  const acct = (k, name) => `<div class="field"><span>${name}<small>${a[k] === 'ok' ? 'Signed in' : a[k] === 'out' ? 'Signed out' : 'Not checked yet'}</small></span><span class="acct"><button data-act="signin" data-which="${k}">${a[k] === 'ok' ? 'Sign in again' : 'Sign in'}</button><button data-act="signout" data-which="${k}">Sign out</button></span></div>
+    <div class="field"><span>Remember ${name} login<small>${sv[k] ? 'Saved for ' + esc(sv[k]) + '. Sift signs back in by itself when the site logs you out.' : 'So Sift can sign back in by itself. Encrypted by Windows and kept on this PC only.'}${ui.loginMsg && ui.loginMsg[k] ? '<br><b style="color:var(--warn,#fbbf24)">' + esc(ui.loginMsg[k]) + '</b>' : ''}</small></span>
+    ${sv[k] ? `<span class="acct"><button data-act="forgetLogin" data-which="${k}">Forget</button></span>` : `<span class="acct"><input id="lu-${k}" type="text" placeholder="Username or email" autocomplete="off" spellcheck="false" style="width:170px"><input id="lp-${k}" type="password" placeholder="Password" autocomplete="off" style="width:130px"><button data-act="saveLogin" data-which="${k}">Save</button></span>`}</div>`;
   return `<div class="dialog"><div class="dhead"><h2>Settings</h2><button data-act="closeSettings">Done</button></div>
     <h3>Accounts</h3>${acct('dataiq', 'DataIQ')}${acct('tm', 'TicketMetric')}
-    <p class="hint">You type your password on the site's own sign-in page. Sift never sees or stores it.</p>
+    <p class="hint">Signing in with the button opens the site's own page. Saving a login is optional and only lets Sift sign back in for you.</p>
     <h3>Your numbers</h3>
     ${num_('fee', 'Selling fee %', 'Taken off the sale price')}${num_('cushion', 'Safety cushion %', 'Room for prices to slip')}
     <h3>What counts as a pick</h3>
     ${num_('min7', 'At least this many sold in 7 days')}${num_('minDays', 'Show is at least this many days away')}${num_('bigName', 'Call an act a big name after this many resales', 'Big names are hidden by default')}
     <h3>How much each scan checks closely</h3>
-    ${num_('deepCount', 'Shows checked on Vivid', 'Top of your list')}${num_('salesCount', 'Shows with individual sales from TicketMetric')}${num_('autoPull', 'Fresh DataIQ section pulls', 'Each takes about a minute and uses your DataIQ allowance')}
+    ${num_('deepCount', 'Shows checked on Vivid', 'Top of your list')}${num_('salesCount', 'Shows with individual sales from TicketMetric')}${num_('linkCount', 'Shows to find ticket pages for', 'Looks up the AXS, Dice and other buy links')}${num_('autoPull', 'Fresh DataIQ section pulls', 'Each takes about a minute and uses your DataIQ allowance')}
     <h3>Which ticket sites to identify</h3>
     <div class="field"><span>${Object.keys(s.lists).map(m => `<label class="chk" style="display:inline-flex;margin-right:14px"><input type="checkbox" data-list="${esc(m)}" ${s.lists[m] ? 'checked' : ''}> ${esc(m)}</label>`).join('')}</span></div>
+    <h3>About</h3>
+    <div class="field"><span>Sift version ${esc(S.runtime.version)}<small>${esc(S.runtime.updateNote || 'Updates itself from GitHub')}</small></span><span class="acct"><button data-act="checkUpdate">Check for updates</button><button data-act="openLog">Open log</button></span></div>
     <h3>Automatic scans</h3>
     <div class="field"><span>Scan on its own<small>Sift keeps running in the tray while this is on</small></span><select data-set="everyHours">${[[0, 'Off'], [3, 'Every 3 hours'], [6, 'Every 6 hours'], [12, 'Every 12 hours'], [24, 'Every day']].map(([v, t]) => `<option value="${v}" ${+s.everyHours === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
     ${chk('notify', 'Tell me about new strong picks')}${chk('startWithWindows', 'Start with Windows')}</div>`;
@@ -254,7 +259,7 @@ function csvText() {
   return [cols.join(','), ...list.map(e => cols.map(c => cell(e[c])).join(','))].join('\n');
 }
 
-document.addEventListener('click', e => {
+document.addEventListener('click', async e => {
   const t = e.target.closest('button'); if (!t || !S) return;
   if (t.dataset.open) return call('open', t.dataset.open);
   if (t.dataset.tab) { ui.tab = t.dataset.tab; ui.limit = 40; ui.open = null; return render(); }
@@ -268,6 +273,16 @@ document.addEventListener('click', e => {
     case 'settings': ui.settings = true; $('#modal').innerHTML = settingsHtml(); return render();
     case 'closeSettings': ui.settings = false; return render();
     case 'signin': case 'signout': return call(act, t.dataset.which);
+    case 'checkUpdate': case 'openLog': return call(act);
+    case 'forgetLogin': ui.loginMsg = {}; await call('forgetLogin', t.dataset.which); return render();
+    case 'saveLogin': {
+      const k = t.dataset.which, u = $('#lu-' + k), p = $('#lp-' + k);
+      const r = await call('saveLogin', k, u && u.value, p && p.value);
+      if (p) p.value = '';
+      ui.loginMsg = r === 'ok' ? {} : { [k]: r };
+      if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+      $('#modal').innerHTML = settingsHtml(); return render();
+    }
     case 'more': ui.limit += 40; return render();
     case 'csv': return call('saveCsv', csvText());
     case 'close': ui.open = null; return render();

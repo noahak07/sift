@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, session, shell, dialog, Notification, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, session, shell, dialog, Notification, Tray, Menu, nativeImage, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const L = require('./lib.js');
@@ -20,11 +20,11 @@ const TM_SALES = src.ORIGIN.tm + '/dashboard/secondary-top-selling';
 const PART = { dataiq: 'persist:dataiq', tm: 'persist:tm', vivid: 'persist:vivid' };
 const DEFAULTS = {
   fee: 3, cushion: 10, minDays: 14, min7: 10, bigName: 5000, hideBig: true, nosport: false,
-  deepCount: 12, salesCount: 8, autoPull: 3,
+  deepCount: 12, salesCount: 8, autoPull: 3, linkCount: 25,
   lists: { AXS: true, SeatGeek: true, Dice: true, AdmitOne: true, 'Primary Others': true, Ticketmaster: false },
   everyHours: 0, startWithWindows: false, notify: true
 };
-const NUMERIC = ['fee', 'cushion', 'minDays', 'min7', 'bigName', 'deepCount', 'salesCount', 'autoPull', 'everyHours'];
+const NUMERIC = ['fee', 'cushion', 'minDays', 'min7', 'bigName', 'deepCount', 'salesCount', 'autoPull', 'linkCount', 'everyHours'];
 const BOOLEAN = ['hideBig', 'nosport', 'startWithWindows', 'notify'];
 
 let S = { settings: { ...DEFAULTS }, events: [], upcoming: [], details: {}, known: [], venueSites: {}, hiddenArtists: {}, hiddenShows: {}, watch: {}, faces: {}, lastScan: null };
@@ -32,7 +32,14 @@ const rt = { active: false, text: '', pct: 0, sources: {}, accounts: { dataiq: '
 const run = { stop: false, tmWin: null };
 let win = null, tray = null, quitting = false, artists = new Map();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const log = (...a) => { if (process.env.SIFT_TEST) console.log('[sift]', ...a); };
+const logFile = () => path.join(app.getPath('userData'), 'sift.log');
+const log = (...a) => {
+  const line = new Date().toISOString() + ' ' + a.map(x => (x && x.stack) || (typeof x === 'string' ? x : JSON.stringify(x))).join(' ');
+  if (process.env.SIFT_TEST) console.log('[sift]', ...a);
+  try { const f = logFile(); try { if (fs.statSync(f).size > 400e3) fs.renameSync(f, f + '.old'); } catch { /* new file */ } fs.appendFileSync(f, line + '\n'); } catch { /* cannot log */ }
+};
+process.on('uncaughtException', e => log('uncaught', e));
+process.on('unhandledRejection', e => log('unhandled', e));
 
 /* ---------- saving ---------- */
 const stateFile = () => path.join(app.getPath('userData'), 'sift.json');
@@ -57,9 +64,9 @@ function push() {
     if (win && !win.isDestroyed()) win.webContents.send('state', snapshot());
   }, 250);
 }
-const snapshot = () => ({ ...S, runtime: { active: rt.active, text: rt.text, pct: rt.pct, sources: rt.sources, accounts: rt.accounts, error: rt.error, busy: rt.busy, version: VERSION, update: rt.update || '' } });
+const snapshot = () => ({ ...S, runtime: { active: rt.active, text: rt.text, pct: rt.pct, sources: rt.sources, accounts: rt.accounts, error: rt.error, busy: rt.busy, saved: savedNames(), version: VERSION, update: rt.update || '', updateNote: rt.updateNote || '' } });
 function prog(text, pct) { rt.text = text; if (pct != null) rt.pct = pct; push(); }
-function source(name, state, note) { rt.sources[name] = { state, note }; push(); }
+function source(name, state, note) { rt.sources[name] = { state, note }; if (state === 'bad') log('source problem', name, note); push(); }
 function account(which, state) { rt.accounts[which] = state; push(); }
 
 /* ---------- sessions and windows ---------- */
@@ -105,6 +112,68 @@ function signIn(which) {
   };
   const timer = setInterval(check, 2000);
   w.on('closed', () => { clearInterval(timer); if (rt.accounts[which] !== 'ok') push(); });
+}
+
+/* ---------- remembered logins (encrypted by Windows, never leave this PC) ---------- */
+const credFile = () => path.join(app.getPath('userData'), 'logins.bin');
+const testPlain = () => !!process.env.SIFT_TEST && !safeStorage.isEncryptionAvailable(); // only in automated tests on machines without Windows encryption
+function readCreds() {
+  try { const raw = fs.readFileSync(credFile()); return JSON.parse(testPlain() ? raw.toString('utf8') : safeStorage.decryptString(raw)); } catch { return {}; }
+}
+function writeCreds(o) {
+  if (!safeStorage.isEncryptionAvailable() && !testPlain()) throw new Error('This PC cannot encrypt saved logins');
+  const t = credFile() + '.tmp';
+  fs.writeFileSync(t, testPlain() ? Buffer.from(JSON.stringify(o)) : safeStorage.encryptString(JSON.stringify(o)));
+  fs.renameSync(t, credFile());
+  savedCache = null;
+}
+let savedCache = null;
+const savedNames = () => { if (!savedCache) { const c = readCreds(); savedCache = { dataiq: (c.dataiq && c.dataiq.u) || '', tm: (c.tm && c.tm.u) || '' }; } return savedCache; };
+
+// Fills in the site's own sign-in form inside the page, the way a person would. Runs in the page, so the password never goes anywhere else.
+async function fillLogin(u, p) {
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const vis = e => e && e.offsetParent !== null && !e.disabled;
+  const setv = (el, v) => { el.focus(); const d = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value'); d.set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+  for (let step = 0; step < 4; step++) {
+    const pw = [...document.querySelectorAll('input[type=password]')].find(vis);
+    const texts = [...document.querySelectorAll('input[type=email],input[type=text],input:not([type])')].filter(vis);
+    const user = texts.find(i => /user|email|login|name/i.test(i.name + i.id + i.placeholder + (i.autocomplete || ''))) || texts[0];
+    if (!pw && !user) { await sleep(1000); continue; }
+    if (user && user.value !== u) setv(user, u);
+    if (pw) setv(pw, p);
+    await sleep(300);
+    const btn = [...document.querySelectorAll('button,input[type=submit]')].find(b => vis(b) && /sign.?in|log.?in|continue|next|submit/i.test(b.textContent || b.value || '')) || document.querySelector('button[type=submit]');
+    if (btn) btn.click(); else ((pw || user).form || {}).requestSubmit && (pw || user).form.requestSubmit();
+    await sleep(2500);
+    if (pw) return true;
+  }
+  return false;
+}
+
+// Signs in with the remembered login in a hidden window. Returns true when the site accepts it.
+async function autoSignIn(which) {
+  const c = readCreds()[which];
+  if (!c || !c.u || !c.p) return false;
+  log('auto sign-in', which);
+  const url = which === 'dataiq' ? src.ORIGIN.dataiq + '/' : src.ORIGIN.tm + '/authentication/login';
+  let w = null;
+  try {
+    w = await hidden(which, url);
+    await sleep(1500);
+    // The page usually navigates away once the login is accepted, which ends the script early. That is fine, so errors are ignored and the result is checked below.
+    await w.webContents.executeJavaScript(`(${fillLogin.toString()})(${JSON.stringify(c.u)}, ${JSON.stringify(c.p)})`, true).catch(() => {});
+    for (let i = 0; i < 20; i++) {
+      await sleep(1000);
+      let ok;
+      if (which === 'dataiq') ok = await src.dataiqSignedIn(ses('dataiq'));
+      else { try { const u = new URL(w.webContents.getURL()); ok = u.origin === src.ORIGIN.tm && !/\/authentication\//.test(u.pathname); } catch { ok = false; } }
+      if (ok) { account(which, 'ok'); return true; }
+    }
+    log('auto sign-in did not work for', which);
+    return false;
+  } catch (e) { log('auto sign-in failed', which, e.message); return false; }
+  finally { if (w && !w.isDestroyed()) w.destroy(); }
 }
 
 /* ---------- reading TicketMetric ---------- */
@@ -161,6 +230,7 @@ async function readTicketmetric(w) {
   const out = () => { account('tm', 'out'); source('TicketMetric', 'bad', 'Sign in needed'); return false; };
   prog('TicketMetric: upcoming sales…', 12);
   let r = await tmRun(w, TM_UPCOMING, { kind: 'upcoming', maxPages: 20 });
+  if (r.error === 'signin' && await autoSignIn('tm')) r = await tmRun(w, TM_UPCOMING, { kind: 'upcoming', maxPages: 20 });
   if (r.error === 'signin') return out();
   if (r.error) problems.push(r.error);
   else {
@@ -234,6 +304,26 @@ async function deepCheck(list, w, opts = {}) {
   save();
 }
 
+/* ---------- finding the primary ticket page ---------- */
+// DataIQ only links Ticketmaster shows. For the rest (AXS, Dice, ...) TicketMetric has a "View on <site>" link,
+// so look each top pick up there until it has a link.
+async function findLinks(w, limit) {
+  const need = picks().filter(e => !e.url && !(S.details[e.id] && S.details[e.id].linkTried && Date.now() - S.details[e.id].linkTried < 36e5 * 24)).slice(0, limit);
+  if (!need.length || !w || run.stop || rt.accounts.tm === 'out') return;
+  prog(`TicketMetric: finding ticket pages for ${need.length} shows…`, 90);
+  const r = await tmRun(w, TM_SALES, { kind: 'sales', salePages: 0, events: need.map(e => ({ key: e.id, name: e.name, venue: e.venue, city: e.city, day: e.day })) });
+  if (r.error) { if (r.error === 'signin') account('tm', 'out'); return; }
+  let n = 0;
+  for (const e of need) {
+    const got = r.results[e.id]; if (!got) continue;
+    (S.details[e.id] = S.details[e.id] || {}).linkTried = Date.now();
+    if (got.seatgeek) S.details[e.id].seatgeek = got.seatgeek;
+    if (got.url && got.market) { e.site = L.siteName(got.market); e.siteHow = 'confirmed'; e.url = got.url; n++; mergeKnown([{ name: e.name, venue: e.venue, city: e.city, day: e.day, site: e.site, url: got.url }]); }
+  }
+  source('Ticket pages', 'ok', `found ${n} of ${need.length}`);
+  save(); push();
+}
+
 /* ---------- a scan ---------- */
 async function scan(auto) {
   if (rt.active) return;
@@ -244,6 +334,7 @@ async function scan(auto) {
     prog('Reading DataIQ…', 2);
     let r;
     try { r = await src.dataiqCollect(ses('dataiq'), t => prog(t, 6)); } catch (e) { r = { error: 'Could not reach DataIQ: ' + e.message }; }
+    if (r.error === 'signin' && await autoSignIn('dataiq')) { try { r = await src.dataiqCollect(ses('dataiq'), t => prog(t, 6)); } catch (e) { r = { error: 'Could not reach DataIQ: ' + e.message }; } }
     if (r.error === 'signin') { account('dataiq', 'out'); throw new Error('Sign in to DataIQ to start.'); }
     if (r.error) throw new Error(r.error);
     account('dataiq', 'ok');
@@ -258,7 +349,8 @@ async function scan(auto) {
     retag();
     save(); push();
 
-    if (!run.stop && S.settings.deepCount > 0) await deepCheck(picks().slice(0, S.settings.deepCount), w);
+    if (!run.stop && S.settings.deepCount > 0) { try { await deepCheck(picks().slice(0, S.settings.deepCount), w); } catch (e) { log('deepCheck', e); source('Close look', 'bad', e.message); } }
+    if (!run.stop && S.settings.linkCount > 0) { try { await findLinks(w, S.settings.linkCount); } catch (e) { log('findLinks', e); source('Ticket pages', 'bad', e.message); } }
     prog(run.stop ? 'Stopped.' : 'Done.', 100);
     if (!run.stop && (auto || !win || !win.isFocused()) && S.settings.notify && Notification.isSupported()) {
       const fresh = picks().filter(e => !had.has(e.id) && e.score >= 75).length;
@@ -300,8 +392,26 @@ const actions = {
   scan: () => { scan(false); },
   stop: () => { run.stop = true; prog('Stopping…'); if (run.tmWin && !run.tmWin.isDestroyed()) run.tmWin.webContents.executeJavaScript('window.__siftStop = true').catch(() => {}); },
   check: id => checkOne(String(id)),
+  openLog: () => { try { fs.appendFileSync(logFile(), ''); shell.showItemInFolder(logFile()); } catch { /* ignore */ } },
+  checkUpdate: async () => {
+    rt.updateNote = 'Checking…'; push();
+    try {
+      const v = await updater.check(VERSION, app.getPath('userData'), process.env.SIFT_UPDATE_URL || undefined);
+      if (v) { rt.update = v; rt.updateNote = 'Version ' + v + ' downloaded. Restarting soon.'; push(); if (!rt.active) setTimeout(restartForUpdate, 1500); }
+      else rt.updateNote = 'You have the newest version (' + VERSION + ').';
+    } catch (e) { log('update check failed', e.message); rt.updateNote = 'Could not check: ' + e.message; }
+    push();
+  },
   pull: id => pullOne(String(id)),
   signin: which => { if (which === 'dataiq' || which === 'tm') signIn(which); },
+  saveLogin: (which, user, pass) => {
+    if (which !== 'dataiq' && which !== 'tm') return 'bad';
+    user = String(user || '').trim(); pass = String(pass || '');
+    if (!user || !pass || user.length > 200 || pass.length > 500) return 'Type both the username and the password.';
+    try { const c = readCreds(); c[which] = { u: user, p: pass }; writeCreds(c); } catch (e) { return e.message; }
+    push(); return 'ok';
+  },
+  forgetLogin: which => { try { const c = readCreds(); delete c[which]; writeCreds(c); } catch { /* nothing saved */ } push(); },
   signout: async which => {
     if (which !== 'dataiq' && which !== 'tm') return;
     await ses(which).clearStorageData(); account(which, 'out');
@@ -373,7 +483,7 @@ app.whenReady().then(async () => {
   }
   createWindow();
   try { tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'icon.png')).resize({ width: 16, height: 16 })); tray.setToolTip('Sift'); tray.on('click', showWindow); tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Open Sift', click: showWindow }, { label: 'Scan now', click: () => scan(true) }, { type: 'separator' }, { label: 'Quit', click: () => { quitting = true; app.quit(); } }])); } catch { /* no tray here */ }
-  src.dataiqSignedIn(ses('dataiq')).then(ok => account('dataiq', ok ? 'ok' : 'out'));
+  src.dataiqSignedIn(ses('dataiq')).then(async ok => { if (!ok && await autoSignIn('dataiq')) return; account('dataiq', ok ? 'ok' : 'out'); });
   if (!process.env.SIFT_NO_UPDATE) { setTimeout(checkUpdate, 4000); setInterval(checkUpdate, 6 * 36e5); }
   setInterval(() => {
     if (rt.update && !rt.active) restartForUpdate();
