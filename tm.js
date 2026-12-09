@@ -20,6 +20,8 @@ async function ticketmetric(job) {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   };
+  // Typing alone may not search on this page, so press Enter the way a person would.
+  const enter = input => { input.focus(); for (const t of ['keydown', 'keypress', 'keyup']) input.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true })); };
   const signedOut = () => /\/authentication\//.test(location.pathname) || /your session has expired/i.test(document.body.innerText || document.body.textContent);
 
   // A table as {head, rows}, found by words that its header must contain.
@@ -162,22 +164,35 @@ async function ticketmetric(job) {
       type(search, '');
       await sleep(500);
       type(search, ev.name.split(/:| - /)[0].trim());
+      enter(search);
       const findRow = () => {
         const tb = eventsTable(); if (!tb) return null;
         const { head, rows } = readTable(tb);
         const iV = col(head, 'venue'), iD = col(head, 'date'), iC = col(head, 'city');
-        return rows.find(r => r.cells[iD] && dayOf(flat(r.cells[iD])) === ev.day && (share(flat(r.cells[iV]), ev.venue) >= 0.5 || norm(flat(r.cells[iC])) === norm(ev.city)));
+        const iN = col(head, 'name');
+        return rows.find(r => r.cells[iD] && dayOf(flat(r.cells[iD])) === ev.day && (iN < 0 || share(flat(r.cells[iN]), ev.name) >= 0.5) && (share(flat(r.cells[iV]), ev.venue) >= 0.5 || norm(flat(r.cells[iC])) === norm(ev.city)));
       };
       let row = await waitFor(findRow, 9000);
-      if (!row) { results[ev.key] = { sales: [], note: 'not found on TicketMetric' }; continue; }
+      if (!row) { results[ev.key] = { sales: [], note: 'not found on TicketMetric', seen: eventsTable() ? readTable(eventsTable()).rows.length + ' rows listed' : 'no table' }; continue; }
       await sleep(800);
       row = findRow() || row;
       const oldPanel = flat(salesTable());
+      const viewLinks = () => all('a[href^="http"]').filter(a => /^view on /i.test(nameOf(a)));
+      const linkSig = () => viewLinks().map(a => a.href).join('|');
+      const oldLinks = linkSig();
       press(row.cells[0] || row.el);
-      const panel = await waitFor(() => { const t = salesTable(); return t && readTable(t).rows.length && flat(t) !== oldPanel ? t : null; }, 10000) || salesTable();
-      const link = all('a[href^="http"]').find(a => /^view on (?!stubhub|seatgeek|vivid)/i.test(nameOf(a)));
-      const sg = all('a[href^="http"]').find(a => /^view on seatgeek/i.test(nameOf(a)));
-      const label = link ? nameOf(link).replace(/^view on /i, '') : '';
+      let panel = null;
+      if (job.salePages > 0) panel = await waitFor(() => { const t = salesTable(); return t && readTable(t).rows.length && flat(t) !== oldPanel ? t : null; }, 10000) || salesTable();
+      await waitFor(() => { const s = linkSig(); return s && s !== oldLinks; }, job.salePages > 0 ? 4000 : 9000);
+      // Choose the primary ticket seller from the "View on ..." links. Resale sites are never the answer.
+      const RESALE = /stubhub|seatgeek|vivid|tickpick|gametime|viagogo|ticketnetwork|ticketsmarter|ticketliquidator|flashseats|razorgator|ticketcity|tickets-center|ticketsearch|ticketsnow/i;
+      const PRIMARY = [[/axs\.com/i, 'AXS'], [/dice\.fm/i, 'Dice'], [/admitone/i, 'AdmitOne'], [/etix\.com/i, 'Etix'], [/ticketweb/i, 'TicketWeb'], [/seetickets|see\.tickets/i, 'See Tickets'], [/tixr\.com/i, 'Tixr'], [/eventbrite/i, 'Eventbrite'], [/universe\.com/i, 'Universe'], [/(ticketmaster|livenation)\.com/i, 'Ticketmaster']];
+      const cands = viewLinks().filter(a => !RESALE.test(a.href) && !RESALE.test(nameOf(a)));
+      let link = null, label = '';
+      for (const [re, name] of PRIMARY) { const hit = cands.find(a => re.test(a.href)); if (hit) { link = hit; label = name; break; } }
+      if (!link && cands.length) { link = cands[0]; label = nameOf(link).replace(/^view on /i, ''); }
+      const sg = viewLinks().find(a => /seatgeek/i.test(a.href));
+      const seenLinks = viewLinks().map(a => nameOf(a).replace(/^view on /i, '')).join(',');
       const sales = [], seen = new Set();
       let totalRows = 0;
       if (panel) {
@@ -203,7 +218,7 @@ async function ticketmetric(job) {
           if (!moved) break;
         }
       }
-      results[ev.key] = { sales, totalRows, url: link?.href || '', market: label, seatgeek: sg?.href || '' };
+      results[ev.key] = { sales, totalRows, url: link?.href || '', market: label, seatgeek: sg?.href || '', note: link ? '' : (seenLinks ? 'only resale links' : 'no View-on links'), seen: seenLinks };
     }
     type(search, '');
     return { results };

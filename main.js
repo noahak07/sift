@@ -285,7 +285,7 @@ async function deepCheck(list, w, opts = {}) {
       for (const e of salesList) {
         const got = r.results[e.id]; if (!got) continue;
         const d = det(e.id); d.sales = got.sales; d.salesTotal = got.totalRows; d.salesNote = got.note || ''; d.seatgeek = got.seatgeek; n += got.sales.length;
-        if (got.url && got.market) { e.site = L.siteName(got.market); e.siteHow = 'confirmed'; e.url = got.url; mergeKnown([{ name: e.name, venue: e.venue, city: e.city, day: e.day, site: e.site, url: got.url }]); }
+        if (got.url && got.market) { e.site = L.siteName(got.market); e.siteHow = 'confirmed'; e.url = got.url; e.urlFallback = false; mergeKnown([{ name: e.name, venue: e.venue, city: e.city, day: e.day, site: e.site, url: got.url }]); }
       }
       source('TicketMetric sales', 'ok', `${n} individual sales`);
     }
@@ -308,9 +308,11 @@ async function deepCheck(list, w, opts = {}) {
 // DataIQ only links Ticketmaster shows. For the rest (AXS, Dice, ...) TicketMetric has a "View on <site>" link,
 // so look each top pick up there until it has a link.
 async function findLinks(w, limit) {
-  const need = picks().filter(e => !e.url && !(S.details[e.id] && S.details[e.id].linkTried && Date.now() - S.details[e.id].linkTried < 36e5 * 24)).slice(0, limit);
+  const rank = e => (e.url && !e.urlFallback ? 9 : e.siteHow === 'confirmed' ? 5 : e.site === 'Unknown' ? 0 : 1);
+  const need = picks().filter(e => (!e.url || e.urlFallback) && !(S.details[e.id] && S.details[e.id].linkTried && Date.now() - S.details[e.id].linkTried < 36e5 * 6))
+    .sort((a, b) => rank(a) - rank(b)).slice(0, limit);
   if (!need.length || !w || run.stop || rt.accounts.tm === 'out') return;
-  let n = 0, done = 0;
+  let n = 0, done = 0; const why = {};
   for (let i = 0; i < need.length && !run.stop; i += 8) {   // small batches so progress is kept even if the scan is stopped
     const part = need.slice(i, i + 8);
     prog(`TicketMetric: finding ticket pages (${done} of ${need.length})…`, 90 + Math.min(8, Math.round(done / need.length * 8)));
@@ -320,10 +322,11 @@ async function findLinks(w, limit) {
       const got = r.results[e.id]; if (!got) continue;
       (S.details[e.id] = S.details[e.id] || {}).linkTried = Date.now();
       if (got.seatgeek) S.details[e.id].seatgeek = got.seatgeek;
-      if (got.url && got.market) { e.site = L.siteName(got.market); e.siteHow = 'confirmed'; e.url = got.url; n++; mergeKnown([{ name: e.name, venue: e.venue, city: e.city, day: e.day, site: e.site, url: got.url }]); }
+      if (got.url && got.market) { e.site = L.siteName(got.market); e.siteHow = 'confirmed'; e.url = got.url; e.urlFallback = false; n++; mergeKnown([{ name: e.name, venue: e.venue, city: e.city, day: e.day, site: e.site, url: got.url }]); }
+      else { why[got.note || 'no link'] = (why[got.note || 'no link'] || 0) + 1; log('link lookup', e.name, '|', e.venue, '|', e.day, '|', got.note || 'no link', '|', got.seen || ''); }
     }
     done += part.length;
-    source('Ticket pages', 'ok', `${n} found, ${done} of ${need.length} looked up`);
+    source('Ticket pages', 'ok', `${n} found, ${done} of ${need.length} looked up` + (Object.keys(why).length ? ' (' + Object.entries(why).map(([k, v]) => v + ' ' + k).join(', ') + ')' : ''));
     save(); push();
   }
 }

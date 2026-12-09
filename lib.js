@@ -87,10 +87,14 @@ function tagSites(events, known, venueSites) {
   for (const k of known) { if (!byDay.has(k.day)) byDay.set(k.day, []); byDay.get(k.day).push(k); }
   for (const e of events) {
     const hit = (byDay.get(e.day) || []).find(k => sameEvent(k, e));
-    if (hit) { e.site = hit.site; e.siteHow = 'confirmed'; e.url = hit.url || e.url; e.sale = hit.sale || e.sale; hit.matched = true; continue; }
-    if (/^[0-9A-F]{16}$/.test(e.tmId || '')) { e.site = 'Ticketmaster'; e.siteHow = 'id'; e.url = 'https://www.ticketmaster.com/event/' + e.tmId; continue; }
+    if (hit) { e.site = hit.site; e.siteHow = 'confirmed'; if (hit.url) { e.url = hit.url; e.urlFallback = false; } e.sale = hit.sale || e.sale; hit.matched = true; continue; }
+    if (/^[0-9A-F]{16}$/.test(e.tmId || '')) { e.site = 'Ticketmaster'; e.siteHow = 'id'; e.url = 'https://www.ticketmaster.com/event/' + e.tmId; e.urlFallback = false; continue; }
+    // Other Ticketmaster-system ids (like Z7r9jZ1AA7ICk) are also real Ticketmaster pages, but the show may be sold on AXS or another partner, so keep looking for the real page.
+    const z = /^Z[0-9A-Za-z_-]{10,14}$/.test(e.tmId || '');
+    if (z && !e.url) { e.url = 'https://www.ticketmaster.com/event/' + e.tmId; e.urlFallback = true; }
     const g = venueSiteGuess(e, venueSites);
     if (g) { e.site = g; e.siteHow = 'venue'; continue; }
+    if (z) { e.site = 'Ticketmaster'; e.siteHow = 'id'; continue; }
     e.site = 'Unknown'; e.siteHow = '';
   }
   return events;
