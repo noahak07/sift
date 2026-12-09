@@ -112,3 +112,5 @@ td.good { color:var(--good); } td.bad { color:var(--bad); } td.mid { color:var(-
 
 #getinbox input { width:64px; }
 [hidden] { display:none !important; }
+
+.card { content-visibility:auto; contain-intrinsic-size:auto 300px; }

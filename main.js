@@ -72,6 +72,9 @@ function pushRt() {
   if (rtTimer || pushTimer) return;
   rtTimer = setTimeout(() => { rtTimer = null; if (win && !win.isDestroyed()) win.webContents.send('rt', runtimeSnap()); }, 120);
 }
+// Background helpers touch many shows, and sending the whole list to the window each time makes it stutter, so they batch their updates.
+let bgTimer = null;
+const pushBg = () => { if (bgTimer) return; bgTimer = setTimeout(() => { bgTimer = null; push(); }, 8000); };
 function push() {
   if (pushTimer) return;
   pushTimer = setTimeout(() => {
@@ -466,7 +469,7 @@ async function verifyTick() {
     S.urlChecks[e.tmId] = { ok, at: Date.now() };
     if (ok === false) {
       log('wrong ticketmaster page', e.name, '|', e.day, '|', title);
-      e.tmBad = true; e.url = ''; e.site = 'Unknown'; e.siteHow = ''; retag(); S.events.length && save(); push();
+      e.tmBad = true; e.url = ''; e.site = 'Unknown'; e.siteHow = ''; retag(); save(); pushBg();
     } else save();
   } catch (x) { log('verify', x.message); } finally { bg.checking = false; }
 }
@@ -497,7 +500,7 @@ async function askTick() {
     }
     if (r.vivid) { S.aiVivid[vkey(cur)] = r.vivid; cur.vsId = r.vivid; cur.vsHow = 'ai'; if (!r.primary) st.found++; }
     log('ai lookup', cur.name, '|', cur.day, '|', r.primary ? r.primary.url : '-', '|', r.vivid || '-', '|', r.note, '|', r.searches, 'searches');
-    save(); push();
+    save(); pushBg();
   } catch (x) {
     log('ai error', x.status || '', x.message);
     if (x.status === 401) { bg.errorUntil = Date.now() + 36e5; source('AI helper', 'bad', 'The API key was rejected. Check it in Settings.'); }
@@ -533,7 +536,7 @@ async function tmapiTick() {
       else if (hadHex) S.urlChecks[cur.tmId] = { ok: true, at: Date.now() };
       cur.url = r.url; cur.urlFallback = false; cur.site = L.siteName(new URL(r.url).hostname); if (cur.site === 'Other') cur.site = 'Ticketmaster'; cur.siteHow = 'confirmed';
       mergeKnown([{ name: cur.name, venue: cur.venue, city: cur.city, day: cur.day, site: cur.site, url: cur.url }]);
-      push();
+      pushBg();
     }
     source('Ticketmaster API', 'ok', `${st.n} calls today, ${st.found} pages found`);
     save();

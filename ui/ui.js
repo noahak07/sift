@@ -12,6 +12,16 @@ let S = null, ver = 0;
 const memo = new Map();
 function cached(name, deps, fn) { const key = deps.join('|'); const c = memo.get(name); if (c && c.key === key) return c.val; const val = fn(); memo.set(name, { key, val }); return val; }
 // Only touch the page when the text really changed.
+// Redraw only the cards that changed, so the list does not jump or flicker while it updates.
+function setCards(el, items, tail) {
+  const old = el.__cards, same = old && old.items.length === items.length && old.tail === tail && old.items.every((o, i) => o.id === items[i].id);
+  if (!same) { el.innerHTML = items.map(x => x.html).join('') + tail; el.__cards = { items, tail }; el.__h = null; return; }
+  items.forEach((x, i) => { if (old.items[i].html !== x.html) { const t = document.createElement('template'); t.innerHTML = x.html; el.children[i].replaceWith(t.content.firstElementChild); } });
+  el.__cards = { items, tail };
+}
+let lastScroll = 0, softTimer = null;
+// Updates that arrive from the background wait until the list has stopped scrolling.
+function softRender() { if (Date.now() - lastScroll < 900) { clearTimeout(softTimer); softTimer = setTimeout(softRender, 950); return; } render(); }
 function setHtml(el, html) { if (el.__h !== html) { el.innerHTML = html; el.__h = html; } }
 const ui = { salesOpen: {}, salesSec: {}, tab: 'picks', open: null, limit: 40, site: 'All', q: '', sort: 'score', gmin: 0, gmax: 0, settings: false };
 
@@ -258,6 +268,7 @@ function render() {
   setHtml($('#sites'), ['All', ...L.SITES].filter(s => s === 'All' || count[s] || ui.site === s).map(s => `<button data-site="${s}" class="${ui.site === s ? 'on' : ''}">${s}<small>${s === 'All' ? num(base.length) : num(count[s] || 0)}</small></button>`).join(''));
   // list
   const main = $('#list'), keep = main.scrollTop;
+  if (ui.tab !== 'picks' || (!S.lastScan && !S.events.length)) main.__cards = null;
   const more = n => n > ui.limit ? `<div class="empty"><button data-act="more">Show more (${num(n - ui.limit)} left)</button></div>` : '';
   if (!S.lastScan && !S.events.length) {
     const ok = k => rt.accounts[k] === 'ok' ? '✓ ' : '';
@@ -275,7 +286,8 @@ function render() {
       <div class="group">Hidden</div>${hid.length ? `<div class="card" style="display:block"><table>${hid.map(([t, k, v]) => `<tr><td>${t}</td><td>${esc(v)}</td><td><button data-act="unhide" data-type="${t}" data-key="${esc(k)}">Show again</button></td></tr>`).join('')}</table></div>` : '<div class="hint">Nothing hidden.</div>'}`);
   } else {
     const list = visibleList();
-    setHtml(main, list.length ? list.slice(0, ui.limit).map(pickCard).join('') + more(list.length) : '<div class="empty">No shows match these filters.</div>');
+    if (list.length) setCards(main, list.slice(0, ui.limit).map(e => ({ id: e.id, html: pickCard(e) })), more(list.length));
+    else { main.__cards = null; setHtml(main, '<div class="empty">No shows match these filters.</div>'); }
   }
   main.scrollTop = keep;
   // drawer, settings, footer
@@ -355,8 +367,9 @@ $('#q').addEventListener('input', e => { ui.q = e.target.value; ui.limit = 40; c
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (ui.settings) ui.settings = false; else ui.open = null; render(); } });
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') { ui.settings = false; render(); } });
 
-window.sift.on('state', s => { S = s; ver++; render(); });
-window.sift.on('rt', r => { if (S) { S.runtime = r; render(); } });
+window.sift.on('state', s => { S = s; ver++; softRender(); });
+window.sift.on('rt', r => { if (S) { S.runtime = r; softRender(); } });
 window.sift.state().then(s => { S = s; ver++; render(); });
 window.sift.call('logos').then(m => { if (m) { LOGOS = m; ver++; render(); } }).catch(() => {});
-setInterval(() => { if (S && !S.runtime.active) render(); }, 60e3);
+setInterval(() => { if (S && !S.runtime.active) softRender(); }, 60e3);
+$('#list').addEventListener('scroll', () => { lastScroll = Date.now(); }, { passive: true });
