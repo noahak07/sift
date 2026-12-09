@@ -20,7 +20,7 @@ const TM_SALES = src.ORIGIN.tm + '/dashboard/secondary-top-selling';
 const PART = { dataiq: 'persist:dataiq', tm: 'persist:tm', vivid: 'persist:vivid' };
 const DEFAULTS = {
   fee: 3, cushion: 10, minDays: 14, min7: 10, bigName: 5000, hideBig: true, nosport: false,
-  deepCount: 12, salesCount: 8, autoPull: 3, linkCount: 60,
+  deepCount: 0, salesCount: 0, autoPull: 3, linkCount: 0, allShows: 1, // 0 means every show
   lists: { AXS: true, SeatGeek: true, Dice: true, AdmitOne: true, 'Primary Others': true, Ticketmaster: false },
   everyHours: 0, startWithWindows: false, notify: true
 };
@@ -29,7 +29,7 @@ const BOOLEAN = ['hideBig', 'nosport', 'startWithWindows', 'notify'];
 
 let S = { settings: { ...DEFAULTS }, events: [], upcoming: [], details: {}, known: [], venueSites: {}, hiddenArtists: {}, hiddenShows: {}, watch: {}, faces: {}, lastScan: null };
 const rt = { active: false, text: '', pct: 0, sources: {}, accounts: { dataiq: 'unknown', tm: 'unknown' }, error: '', busy: {}, tick: 0 };
-const run = { stop: false, tmWin: null };
+const run = { stop: false, tmWin: null, wins: [] };
 let win = null, tray = null, quitting = false, artists = new Map();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const logFile = () => path.join(app.getPath('userData'), 'sift.log');
@@ -48,6 +48,8 @@ function loadState() {
   try { o = JSON.parse(fs.readFileSync(stateFile(), 'utf8')); } catch { /* first run */ }
   S = { ...S, ...o };
   S.settings = { ...DEFAULTS, ...(o.settings || {}), lists: { ...DEFAULTS.lists, ...((o.settings || {}).lists || {}) } };
+  // One-time move from the old small limits to "every show" (0).
+  if (!(o.settings || {}).allShows) { S.settings.deepCount = 0; S.settings.salesCount = 0; S.settings.linkCount = 0; S.settings.allShows = 1; }
 }
 let saveTimer = null;
 function save() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 500); }
@@ -56,7 +58,12 @@ function saveNow() {
 }
 
 /* ---------- telling the window ---------- */
-let pushTimer = null;
+let pushTimer = null, rtTimer = null;
+// Progress text and status dots are tiny, so they go on their own channel. The big list is only sent when it really changes.
+function pushRt() {
+  if (rtTimer || pushTimer) return;
+  rtTimer = setTimeout(() => { rtTimer = null; if (win && !win.isDestroyed()) win.webContents.send('rt', runtimeSnap()); }, 120);
+}
 function push() {
   if (pushTimer) return;
   pushTimer = setTimeout(() => {
@@ -64,10 +71,11 @@ function push() {
     if (win && !win.isDestroyed()) win.webContents.send('state', snapshot());
   }, 250);
 }
-const snapshot = () => ({ ...S, runtime: { active: rt.active, text: rt.text, pct: rt.pct, sources: rt.sources, accounts: rt.accounts, error: rt.error, busy: rt.busy, saved: savedNames(), version: VERSION, update: rt.update || '', updateNote: rt.updateNote || '' } });
-function prog(text, pct) { rt.text = text; if (pct != null) rt.pct = pct; push(); }
-function source(name, state, note) { rt.sources[name] = { state, note }; if (state === 'bad') log('source problem', name, note); push(); }
-function account(which, state) { rt.accounts[which] = state; push(); }
+const runtimeSnap = () => ({ active: rt.active, text: rt.text, pct: rt.pct, sources: rt.sources, accounts: rt.accounts, error: rt.error, busy: rt.busy, saved: savedNames(), version: VERSION, update: rt.update || '', updateNote: rt.updateNote || '' });
+const snapshot = () => { const { known, venueSites, ...rest } = S; return { ...rest, runtime: runtimeSnap() }; };
+function prog(text, pct) { rt.text = text; if (pct != null) rt.pct = pct; pushRt(); }
+function source(name, state, note) { rt.sources[name] = { state, note }; if (state === 'bad') log('source problem', name, note); pushRt(); }
+function account(which, state) { rt.accounts[which] = state; pushRt(); }
 
 /* ---------- sessions and windows ---------- */
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/' + process.versions.chrome + ' Safari/537.36';
@@ -176,6 +184,20 @@ async function autoSignIn(which) {
   finally { if (w && !w.isDestroyed()) w.destroy(); }
 }
 
+// Is TicketMetric still signed in? It only allows one session, so signing in somewhere else logs Sift out.
+async function checkTm() {
+  let w = null;
+  try {
+    w = await hidden('tm', src.ORIGIN.tm + '/dashboard/secondary-top-selling');
+    await sleep(3500);
+    const u = new URL(w.webContents.getURL());
+    const ok = u.origin === src.ORIGIN.tm && !/\/authentication\//.test(u.pathname);
+    if (ok) account('tm', 'ok');
+    else if (!(await autoSignIn('tm'))) account('tm', 'out');
+  } catch (e) { log('tm check', e.message); }
+  finally { if (w && !w.isDestroyed()) w.destroy(); }
+}
+
 /* ---------- reading TicketMetric ---------- */
 function mergeKnown(rows) {
   const today = new Date().toISOString().slice(0, 10);
@@ -258,6 +280,24 @@ async function readTicketmetric(w) {
 /* ---------- looking closely at a few shows ---------- */
 const picks = () => L.pickList(S, { site: 'All', q: '' });
 
+// Extra hidden TicketMetric windows let several lookups run at the same time.
+const closeWins = () => { for (const x of run.wins) if (x && !x.isDestroyed()) x.destroy(); run.wins = []; };
+async function tmParallel(w, events, salePages, size, onPart) {
+  const wins = [w];
+  for (let i = 1; i < Math.min(3, Math.ceil(events.length / size)) && !run.stop; i++) { try { const x = await hidden('tm'); run.wins.push(x); wins.push(x); } catch { break; } }
+  const queue = []; for (let i = 0; i < events.length; i += size) queue.push(events.slice(i, i + size));
+  let fatal = '';
+  await Promise.all(wins.map(async win => {
+    while (queue.length && !run.stop && !fatal) {
+      const part = queue.shift();
+      let r; try { r = await tmRun(win, TM_SALES, { kind: 'sales', salePages, events: part.map(e => ({ key: e.id, name: e.name, venue: e.venue, city: e.city, day: e.day })) }); } catch (e) { r = { error: e.message }; }
+      if (r.error) { fatal = r.error; return; }
+      onPart(part, r);
+    }
+  }));
+  return fatal;
+}
+
 async function deepCheck(list, w, opts = {}) {
   const det = id => (S.details[id] = S.details[id] || {});
   const dq = ses('dataiq');
@@ -266,41 +306,47 @@ async function deepCheck(list, w, opts = {}) {
   for (const [id, z] of Object.entries(zones)) det(id).zones = z;
   push();
 
-  const withVivid = list.filter(e => e.vsId);
-  if (withVivid.length && !run.stop) {
-    prog('Vivid: reading listings…', 68);
+  // DataIQ fresh pulls take about a minute each, so they run in the background while everything else is read.
+  const pullCount = opts.pull === 0 ? 0 : (opts.pull ?? S.settings.autoPull) || 1e9; // a setting of 0 means every show
+  const stale = list.filter(e => !(S.details[e.id] && S.details[e.id].zones && Date.now() - S.details[e.id].zones.pulledAt < 36e5 * 12)).slice(0, pullCount);
+  const pullTask = (async () => {
+    for (let i = 0; i < stale.length && !run.stop; i++) {
+      source('DataIQ pulls', 'ok', `fresh section sales ${i + 1} of ${stale.length} (about a minute each)`);
+      const r = await src.dataiqPull(dq, stale[i].id, stale[i].name, () => run.stop);
+      if (r.zone) det(stale[i].id).zones = r.zone;
+      push();
+      if (r.error && /limit|allowed|quiet|queue|wait|hour|day/i.test(r.error)) { source('DataIQ pulls', 'bad', r.error); return; }
+    }
+    if (stale.length) source('DataIQ pulls', 'ok', `${stale.length} refreshed`);
+  })().catch(e => { log('pulls', e); source('DataIQ pulls', 'bad', e.message); });
+
+  const vividTask = (async () => {
+    const withVivid = list.filter(e => e.vsId);
+    if (!withVivid.length || run.stop) return;
+    prog('Vivid and TicketMetric: reading…', 68);
     const r = await src.vividCollect(ses('vivid'), url => hidden('vivid', url), withVivid.map(e => e.vsId), t => prog(t, 72), () => run.stop);
     for (const e of withVivid) if (r.out[e.vsId]) { const d = det(e.id); d.vivid = L.analyzeSections(r.out[e.vsId]); d.checked = Date.now(); }
     source('Vivid', r.error ? 'bad' : 'ok', r.error || `${Object.keys(r.out).length} shows checked`);
     save(); push();
-  }
+  })().catch(e => { log('vivid', e); source('Vivid', 'bad', e.message); });
 
-  const salesList = list.slice(0, opts.salesCount ?? S.settings.salesCount);
-  if (salesList.length && w && !run.stop && rt.accounts.tm !== 'out') {
-    prog('TicketMetric: individual sales…', 80);
-    const r = await tmRun(w, TM_SALES, { kind: 'sales', salePages: 5, events: salesList.map(e => ({ key: e.id, name: e.name, venue: e.venue, city: e.city, day: e.day })) });
-    if (r.error) { if (r.error === 'signin') account('tm', 'out'); source('TicketMetric sales', 'bad', r.error === 'signin' ? 'Sign in needed' : r.error); }
-    else {
-      let n = 0;
-      for (const e of salesList) {
+  const salesTask = (async () => {
+    const sc = opts.salesCount ?? S.settings.salesCount; const salesList = sc > 0 ? list.slice(0, sc) : list;
+    if (!salesList.length || !w || run.stop || rt.accounts.tm === 'out') return;
+    let n = 0;
+    const fatal = await tmParallel(w, salesList, 5, 3, (part, r) => {
+      for (const e of part) {
         const got = r.results[e.id]; if (!got) continue;
         const d = det(e.id); d.sales = got.sales; d.salesTotal = got.totalRows; d.salesNote = got.note || ''; d.seatgeek = got.seatgeek; n += got.sales.length;
         if (got.url && got.market) { e.site = L.siteName(got.market); e.siteHow = 'confirmed'; e.url = got.url; e.urlFallback = false; mergeKnown([{ name: e.name, venue: e.venue, city: e.city, day: e.day, site: e.site, url: got.url }]); }
       }
-      source('TicketMetric sales', 'ok', `${n} individual sales`);
-    }
+      source('TicketMetric sales', 'ok', `${n} individual sales`); push();
+    });
+    if (fatal) { if (fatal === 'signin') account('tm', 'out'); source('TicketMetric sales', 'bad', fatal === 'signin' ? 'Sign in needed' : fatal); }
     save(); push();
-  }
+  })().catch(e => { log('sales', e); source('TicketMetric sales', 'bad', e.message); });
 
-  const pullCount = opts.pull ?? S.settings.autoPull;
-  const stale = list.filter(e => !(S.details[e.id] && S.details[e.id].zones && Date.now() - S.details[e.id].zones.pulledAt < 36e5 * 12)).slice(0, pullCount);
-  for (let i = 0; i < stale.length && !run.stop; i++) {
-    prog(`DataIQ: fresh section sales ${i + 1} of ${stale.length} (about a minute each)…`, 88 + i);
-    const r = await src.dataiqPull(dq, stale[i].id, stale[i].name, () => run.stop);
-    if (r.zone) det(stale[i].id).zones = r.zone;
-    push();
-    if (r.error && /limit|allowed|quiet|queue|wait|hour|day/i.test(r.error)) { source('DataIQ pulls', 'bad', r.error); break; }
-  }
+  await Promise.all([vividTask, salesTask, pullTask]);
   save();
 }
 
@@ -313,11 +359,8 @@ async function findLinks(w, limit) {
     .sort((a, b) => rank(a) - rank(b)).slice(0, limit);
   if (!need.length || !w || run.stop || rt.accounts.tm === 'out') return;
   let n = 0, done = 0; const why = {};
-  for (let i = 0; i < need.length && !run.stop; i += 8) {   // small batches so progress is kept even if the scan is stopped
-    const part = need.slice(i, i + 8);
-    prog(`TicketMetric: finding ticket pages (${done} of ${need.length})…`, 90 + Math.min(8, Math.round(done / need.length * 8)));
-    const r = await tmRun(w, TM_SALES, { kind: 'sales', salePages: 0, events: part.map(e => ({ key: e.id, name: e.name, venue: e.venue, city: e.city, day: e.day })) });
-    if (r.error) { if (r.error === 'signin') account('tm', 'out'); source('Ticket pages', 'bad', r.error === 'signin' ? 'Sign in needed' : r.error); return; }
+  prog(`TicketMetric: finding ticket pages (0 of ${need.length})…`, 90);
+  const fatal = await tmParallel(w, need, 0, 5, (part, r) => {
     for (const e of part) {
       const got = r.results[e.id]; if (!got) continue;
       (S.details[e.id] = S.details[e.id] || {}).linkTried = Date.now();
@@ -326,15 +369,17 @@ async function findLinks(w, limit) {
       else { why[got.note || 'no link'] = (why[got.note || 'no link'] || 0) + 1; log('link lookup', e.name, '|', e.venue, '|', e.day, '|', got.note || 'no link', '|', got.seen || ''); }
     }
     done += part.length;
+    prog(`TicketMetric: finding ticket pages (${done} of ${need.length})…`, 90 + Math.round(done / need.length * 8));
     source('Ticket pages', 'ok', `${n} found, ${done} of ${need.length} looked up` + (Object.keys(why).length ? ' (' + Object.entries(why).map(([k, v]) => v + ' ' + k).join(', ') + ')' : ''));
     save(); push();
-  }
+  });
+  if (fatal) { if (fatal === 'signin') account('tm', 'out'); source('Ticket pages', 'bad', fatal === 'signin' ? 'Sign in needed' : fatal); }
 }
 
 /* ---------- a scan ---------- */
 async function scan(auto) {
   if (rt.active) return;
-  rt.active = true; run.stop = false; rt.error = ''; rt.sources = {}; rt.pct = 1; rt.busy = {};
+  rt.active = true; run.stop = false; run.wins = []; rt.error = ''; rt.sources = {}; rt.pct = 1; rt.busy = {};
   let w = null;
   const had = new Set(S.events.map(e => e.id));
   try {
@@ -356,8 +401,8 @@ async function scan(auto) {
     retag();
     save(); push();
 
-    if (!run.stop && S.settings.deepCount > 0) { try { await deepCheck(picks().slice(0, S.settings.deepCount), w); } catch (e) { log('deepCheck', e); source('Close look', 'bad', e.message); } }
-    if (!run.stop && S.settings.linkCount > 0) { try { await findLinks(w, S.settings.linkCount); } catch (e) { log('findLinks', e); source('Ticket pages', 'bad', e.message); } }
+    if (!run.stop) { try { await deepCheck(S.settings.deepCount > 0 ? picks().slice(0, S.settings.deepCount) : picks(), w); } catch (e) { log('deepCheck', e); source('Close look', 'bad', e.message); } }
+    if (!run.stop) { try { await findLinks(w, S.settings.linkCount || 1e9); } catch (e) { log('findLinks', e); source('Ticket pages', 'bad', e.message); } }
     prog(run.stop ? 'Stopped.' : 'Done.', 100);
     if (!run.stop && (auto || !win || !win.isFocused()) && S.settings.notify && Notification.isSupported()) {
       const fresh = picks().filter(e => !had.has(e.id) && e.score >= 75).length;
@@ -367,6 +412,7 @@ async function scan(auto) {
     rt.error = e.message; prog('', 0);
   } finally {
     if (w && !w.isDestroyed()) w.destroy();
+    closeWins();
     rt.active = false; rt.busy = {}; save(); push();
   }
 }
@@ -378,7 +424,7 @@ async function checkOne(id) {
   let w = null;
   try { w = await hidden('tm'); run.tmWin = w; await deepCheck([e], w, { salesCount: 1, pull: 0 }); prog('Checked ' + e.name + '.', 100); }
   catch (x) { rt.error = x.message; }
-  finally { if (w && !w.isDestroyed()) w.destroy(); rt.active = false; rt.busy = {}; save(); push(); }
+  finally { if (w && !w.isDestroyed()) w.destroy(); closeWins(); rt.active = false; rt.busy = {}; save(); push(); }
 }
 async function pullOne(id) {
   const e = S.events.find(x => x.id === id);
@@ -397,7 +443,7 @@ async function pullOne(id) {
 const safeHttps = u => { try { const x = new URL(u); return x.protocol === 'https:' ? x.href : null; } catch { return null; } };
 const actions = {
   scan: () => { scan(false); },
-  stop: () => { run.stop = true; prog('Stopping…'); if (run.tmWin && !run.tmWin.isDestroyed()) run.tmWin.webContents.executeJavaScript('window.__siftStop = true').catch(() => {}); },
+  stop: () => { run.stop = true; prog('Stopping…'); for (const x of [run.tmWin, ...run.wins]) if (x && !x.isDestroyed()) x.webContents.executeJavaScript('window.__siftStop = true').catch(() => {}); },
   check: id => checkOne(String(id)),
   openLog: () => { try { fs.appendFileSync(logFile(), ''); shell.showItemInFolder(logFile()); } catch { /* ignore */ } },
   checkUpdate: async () => {
@@ -410,7 +456,12 @@ const actions = {
     push();
   },
   pull: id => pullOne(String(id)),
-  signin: which => { if (which === 'dataiq' || which === 'tm') signIn(which); },
+  // With a remembered login the button signs in by itself, and only opens the site's own page if that does not work.
+  signin: async which => {
+    if (which !== 'dataiq' && which !== 'tm') return;
+    if (savedNames()[which]) { prog('Signing in to ' + (which === 'tm' ? 'TicketMetric' : 'DataIQ') + '…', null); const ok = await autoSignIn(which); prog('', null); if (ok) return; }
+    signIn(which);
+  },
   saveLogin: (which, user, pass) => {
     if (which !== 'dataiq' && which !== 'tm') return 'bad';
     user = String(user || '').trim(); pass = String(pass || '');
@@ -491,6 +542,7 @@ app.whenReady().then(async () => {
   createWindow();
   try { tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'icon.png')).resize({ width: 16, height: 16 })); tray.setToolTip('Sift'); tray.on('click', showWindow); tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Open Sift', click: showWindow }, { label: 'Scan now', click: () => scan(true) }, { type: 'separator' }, { label: 'Quit', click: () => { quitting = true; app.quit(); } }])); } catch { /* no tray here */ }
   src.dataiqSignedIn(ses('dataiq')).then(async ok => { if (!ok && await autoSignIn('dataiq')) return; account('dataiq', ok ? 'ok' : 'out'); });
+  checkTm();
   if (!process.env.SIFT_NO_UPDATE) { setTimeout(checkUpdate, 4000); setInterval(checkUpdate, 6 * 36e5); }
   setInterval(() => {
     if (rt.update && !rt.active) restartForUpdate();

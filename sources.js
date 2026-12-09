@@ -42,7 +42,7 @@ async function dataiqCollect(ses, onProgress) {
       cap: g('venue_max_capacity') || cap.get((g('venue') + '|' + g('city')).toLowerCase()) || null,
       listed: listed.length ? Math.max(...listed) : null,
       getin: g('tn_get_in') ?? g('sg_get_in') ?? null,
-      s0: g('sales_qty_0_day') || 0, s3: g('sales_qty_3_day') || 0, s7: g('sales_qty_7_day') || 0, s30: g('sales_qty_30_day') || 0,
+      s0: g('sales_qty_0_day') || 0, s3: g('sales_qty_3_day') || 0, s7: g('sales_qty_7_day') || 0, s14: g('sales_qty_14_day') ?? null, s30: g('sales_qty_30_day') || 0,
       total: g('sales_total_qty') || 0, atp: g('atp'), chg7: g('sales_atp_change_7_day'), vsId: g('vs_id') ? String(g('vs_id')) : null, tmId: g('tm_id')
     });
   }
@@ -102,25 +102,41 @@ function vividClient(ses, openHidden) {
 
 async function vividCollect(ses, openHidden, ids, onProgress, shouldStop) {
   const client = vividClient(ses, openHidden), out = {};
-  let error = '';
-  try {
-    for (let i = 0; i < ids.length && !(shouldStop && shouldStop()); i++) {
-      try {
-        const r = await client.get(ORIGIN.vivid + '/hermes/api/v1/listings?productionId=' + encodeURIComponent(ids[i]) + '&currency=USD');
-        if (r.status === 403 || r.status === 429) { error = 'Vivid asked the app to slow down. Try again later.'; break; }
-        if (r.text) {
-          const j = JSON.parse(r.text);
-          const zone = Object.fromEntries((j.groups || []).map(g => [g.i, g.n]));
-          out[ids[i]] = {
-            listings: (j.tickets || []).map(t => [t.s, t.r, Number(t.q) || 1, Number(t.aip), Number(t.p), zone[t.c] || '']),
-            sections: (j.sections || []).map(s => [s.n, zone[s.g] || '', s.rx, s.ry])
-          };
+  let error = '', next = 0, done = 0, gate = 0, strikes = 0, pause = 2000, workers = 1; // one show at a time, a couple of seconds apart
+  const worker = async () => {
+    while (next < ids.length && !error && !(shouldStop && shouldStop())) {
+      const id = ids[next++];
+      for (let tries = 0; tries < 4; tries++) {
+        if (shouldStop && shouldStop()) break;
+        const wait = gate - Date.now(); if (wait > 0) await sleep(wait);
+        let r = null;
+        try { r = await client.get(ORIGIN.vivid + '/hermes/api/v1/listings?productionId=' + encodeURIComponent(id) + '&currency=USD'); } catch { break; }
+        if (r.status === 403 || r.status === 429) {
+          // Vivid says slow down: everyone waits, then the pace drops. Give up on the rest only after repeated refusals.
+          strikes++; pause = Math.min(pause * 1.5, 8000);
+          if (strikes > 6) { error = 'Vivid kept asking the app to slow down, so the rest were skipped. Try again later.'; break; }
+          const back = Math.min(8000 * tries + 8000, 30000);
+          gate = Math.max(gate, Date.now() + back);
+          onProgress && onProgress(`Vivid asked to slow down, waiting ${Math.round(back / 1000)}s…`);
+          continue;
         }
-      } catch { /* skip this show */ }
-      onProgress && onProgress(`Vivid: ${i + 1} of ${ids.length} shows`);
-      await sleep(900);
+        if (r.text) {
+          try {
+            const j = JSON.parse(r.text);
+            const zone = Object.fromEntries((j.groups || []).map(g => [g.i, g.n]));
+            out[id] = {
+              listings: (j.tickets || []).map(t => [t.s, t.r, Number(t.q) || 1, Number(t.aip), Number(t.p), zone[t.c] || '']),
+              sections: (j.sections || []).map(s => [s.n, zone[s.g] || '', s.rx, s.ry])
+            };
+          } catch { /* skip this show */ }
+        }
+        break;
+      }
+      onProgress && onProgress(`Vivid: ${++done} of ${ids.length} shows`);
+      await sleep(pause + Math.random() * 900);
     }
-  } finally { client.close(); }
+  };
+  try { await Promise.all(Array.from({ length: workers }, worker)); } finally { client.close(); }
   return { out, error };
 }
 

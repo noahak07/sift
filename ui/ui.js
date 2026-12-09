@@ -7,7 +7,12 @@ const num = x => x == null ? '–' : Number(x).toLocaleString('en-US');
 const https = u => /^https:\/\//.test(u || '') ? u : '';
 const call = (name, ...args) => window.sift.call(name, ...args);
 
-let S = null;
+let S = null, ver = 0;
+// Work out the big lists only when something they depend on changed, so clicks stay instant.
+const memo = new Map();
+function cached(name, deps, fn) { const key = deps.join('|'); const c = memo.get(name); if (c && c.key === key) return c.val; const val = fn(); memo.set(name, { key, val }); return val; }
+// Only touch the page when the text really changed.
+function setHtml(el, html) { if (el.__h !== html) { el.innerHTML = html; el.__h = html; } }
 const ui = { tab: 'picks', open: null, limit: 40, site: 'All', q: '', sort: 'score', settings: false };
 
 /* ---------- small helpers ---------- */
@@ -51,6 +56,12 @@ function zoneRows(e) {
 }
 
 /* ---------- cards ---------- */
+// Quantity sold, laid out the way DataIQ shows it: today, prior 3 / 7 / 14 / 30 days, and the total.
+function soldStrip(e) {
+  const cells = [['Qty Sold', 'Today', e.s0], ['Qty Sold', 'Prior 3', e.s3], ['Qty Sold', 'Prior 7', e.s7], ['Qty Sold', 'Prior 14', e.s14], ['Qty Sold', 'Prior 30', e.s30], ['Total Qty', 'Sold', e.total]];
+  return `<div class="sold">${cells.map(([a, b, v]) => `<div><div class="h"><small>${a}</small>${b}</div><div class="v">${v == null ? '–' : num(v)}</div></div>`).join('')}</div>`;
+}
+
 function pickCard(e) {
   const d = S.details[e.id], [label, cls] = tier(e.score), busy = S.runtime.busy[e.id];
   const why = [...e.why];
@@ -64,9 +75,8 @@ function pickCard(e) {
     <div class="body">
       <div class="title">${esc(e.name)}<span class="tag site">${esc(e.site)}${e.siteHow === 'venue' ? ' (guess)' : ''}</span><span class="tag">${esc(e.radar)}</span>${e.isNew ? '<span class="tag new">NEW</span>' : ''}${S.watch[e.id] ? '<span class="tag warn">★ saved</span>' : ''}</div>
       <div class="meta">${esc(e.venue)} · ${esc(e.city)}${e.state ? ', ' + esc(e.state) : ''} · ${esc(fmtDay(e.day))} · in ${daysAway(e.day)} days${e.cap ? ' · holds ' + num(e.cap) : ''}</div>
+      ${soldStrip(e)}
       <div class="stats">
-        <div><b>${num(e.s7)}</b><small>sold in 7 days</small></div>
-        <div><b>${num(e.s0)}</b><small>sold today</small></div>
         <div><b>${num(e.listed)}</b><small>listed now</small></div>
         <div><b>${usd(e.atp)}</b><small>avg sold</small></div>
         <div><b>${usd(e.getin)}</b><small>get-in</small></div>
@@ -131,6 +141,7 @@ function detail(e) {
       <button data-act="pull" ${busy ? 'disabled' : ''} title="Uses one of your DataIQ pulls">${busy === 'pull' ? 'Pulling…' : 'Fresh section sales (DataIQ)'}</button>
     </div>
     <div class="calc"><label>Price you can buy at $ <input type="number" min="0" data-face value="${face ?? ''}"></label><span class="hint">Type what a ticket costs on the buy page. Profit is worked out below.</span></div>
+    ${soldStrip(e)}
     <p class="hint">${esc(e.why.join(' · '))}${e.warn.length ? '<br>Careful: ' + esc(e.warn.join(' · ')) : ''}</p>`;
   if (d.vivid) {
     h += `<h3>By area</h3><div class="scroll"><table><tr><th>Area</th><th>Vivid listings</th><th>Lowest</th><th>Typical</th><th>Sold (DataIQ)</th><th>Avg sold</th><th>Pay up to</th><th>Profit</th></tr>` +
@@ -172,7 +183,7 @@ function settingsHtml() {
     <h3>What counts as a pick</h3>
     ${num_('min7', 'At least this many sold in 7 days')}${num_('minDays', 'Show is at least this many days away')}${num_('bigName', 'Call an act a big name after this many resales', 'Big names are hidden by default')}
     <h3>How much each scan checks closely</h3>
-    ${num_('deepCount', 'Shows checked on Vivid', 'Top of your list')}${num_('salesCount', 'Shows with individual sales from TicketMetric')}${num_('linkCount', 'Shows to find ticket pages for', 'Looks up the AXS, Dice and other buy links')}${num_('autoPull', 'Fresh DataIQ section pulls', 'Each takes about a minute and uses your DataIQ allowance')}
+    ${num_('deepCount', 'Shows checked on Vivid', '0 = every show')}${num_('salesCount', 'Shows with individual sales from TicketMetric', '0 = every show')}${num_('linkCount', 'Shows to find ticket pages for', '0 = every show. Looks up the AXS, Dice and other buy links')}${num_('autoPull', 'Fresh DataIQ section pulls', 'About a minute each and uses your DataIQ allowance. 0 = every show')}
     <h3>Which ticket sites to identify</h3>
     <div class="field"><span>${Object.keys(s.lists).map(m => `<label class="chk" style="display:inline-flex;margin-right:14px"><input type="checkbox" data-list="${esc(m)}" ${s.lists[m] ? 'checked' : ''}> ${esc(m)}</label>`).join('')}</span></div>
     <h3>About</h3>
@@ -184,8 +195,7 @@ function settingsHtml() {
 
 /* ---------- drawing everything ---------- */
 function visibleList() {
-  if (ui.tab === 'picks') return L.pickList(S, { site: ui.site, q: ui.q, sort: ui.sort });
-  return S.events.filter(e => S.watch[e.id]);
+  return cached('list', [ver, ui.tab, ui.site, ui.q, ui.sort], () => ui.tab === 'picks' ? L.pickList(S, { site: ui.site, q: ui.q, sort: ui.sort }) : S.events.filter(e => S.watch[e.id]));
 }
 
 function render() {
@@ -204,58 +214,58 @@ function render() {
   if (rt.accounts.tm === 'out') need.push('tm');
   const b = $('#banner');
   b.className = rt.error && !need.length ? 'err' : '';
-  b.innerHTML = need.length
+  setHtml(b, need.length
     ? need.map(k => `<span>${k === 'dataiq' ? 'DataIQ' : 'TicketMetric'} needs you to sign in.</span><button data-act="signin" data-which="${k}">Sign in</button>`).join(' ')
-    : rt.error ? esc(rt.error) : '';
+    : rt.error ? esc(rt.error) : '');
   // tabs and filters
   document.querySelectorAll('#tabs [data-tab]').forEach(t => t.classList.toggle('on', t.dataset.tab === ui.tab));
   $('#filters').hidden = ui.tab === 'saved';
   $('#hideBig').checked = set.hideBig; $('#nosport').checked = set.nosport;
   const sorts = ui.tab === 'soon' ? [['day', 'Soonest on sale'], ['score', 'Best first']] : [['score', 'Best first'], ['s7', 'Sold in 7 days'], ['s0', 'Sold today'], ['atp', 'Average sold price'], ['day', 'Show date']];
   if (!sorts.some(x => x[0] === ui.sort)) ui.sort = sorts[0][0];
-  $('#sort').innerHTML = sorts.map(([v, t]) => `<option value="${v}" ${ui.sort === v ? 'selected' : ''}>${t}</option>`).join('');
+  setHtml($('#sort'), sorts.map(([v, t]) => `<option value="${v}" ${ui.sort === v ? 'selected' : ''}>${t}</option>`).join(''));
   // sites
-  const base = ui.tab === 'soon' ? S.upcoming : L.pickList(S, { site: 'All', q: ui.q });
-  const count = {}; for (const e of base) count[e.site] = (count[e.site] || 0) + 1;
-  $('#sites').innerHTML = ['All', ...L.SITES].filter(s => s === 'All' || count[s] || ui.site === s).map(s => `<button data-site="${s}" class="${ui.site === s ? 'on' : ''}">${s}<small>${s === 'All' ? num(base.length) : num(count[s] || 0)}</small></button>`).join('');
+  const base = ui.tab === 'soon' ? S.upcoming : cached('base', [ver, ui.q], () => L.pickList(S, { site: 'All', q: ui.q }));
+  const count = cached('count', [ver, ui.tab, ui.q], () => { const c = {}; for (const e of base) c[e.site] = (c[e.site] || 0) + 1; return c; });
+  setHtml($('#sites'), ['All', ...L.SITES].filter(s => s === 'All' || count[s] || ui.site === s).map(s => `<button data-site="${s}" class="${ui.site === s ? 'on' : ''}">${s}<small>${s === 'All' ? num(base.length) : num(count[s] || 0)}</small></button>`).join(''));
   // list
   const main = $('#list'), keep = main.scrollTop;
   const more = n => n > ui.limit ? `<div class="empty"><button data-act="more">Show more (${num(n - ui.limit)} left)</button></div>` : '';
   if (!S.lastScan && !S.events.length) {
     const ok = k => rt.accounts[k] === 'ok' ? '✓ ' : '';
-    main.innerHTML = `<div class="welcome"><h2>Welcome to Sift</h2><p class="hint">Sift looks through every upcoming show for ones that are selling on resale but that most resellers haven't noticed.</p><ol>
+    setHtml(main, `<div class="welcome"><h2>Welcome to Sift</h2><p class="hint">Sift looks through every upcoming show for ones that are selling on resale but that most resellers haven't noticed.</p><ol>
       <li>${ok('dataiq')}Sign in to DataIQ <button data-act="signin" data-which="dataiq">Sign in</button></li>
       <li>${ok('tm')}Sign in to TicketMetric <button data-act="signin" data-which="tm">Sign in</button></li>
-      <li>Press <b>Scan</b> at the top. The first scan takes a few minutes.</li></ol></div>`;
+      <li>Press <b>Scan</b> at the top. The first scan takes a few minutes.</li></ol></div>`);
   } else if (ui.tab === 'soon') {
     const list = soonList();
-    main.innerHTML = list.length ? soonGroups(list.slice(0, ui.limit * 2)).map(([t, items]) => `<div class="group">${t}</div>${items.map(soonCard).join('')}`).join('') : '<div class="empty">No upcoming on-sales found. Press Scan with TicketMetric signed in.</div>';
+    setHtml(main, list.length ? soonGroups(list.slice(0, ui.limit * 2)).map(([t, items]) => `<div class="group">${t}</div>${items.map(soonCard).join('')}`).join('') : '<div class="empty">No upcoming on-sales found. Press Scan with TicketMetric signed in.</div>');
   } else if (ui.tab === 'saved') {
     const saved = S.events.filter(e => S.watch[e.id]);
     const hid = [...Object.entries(S.hiddenArtists).map(([k, v]) => ['artist', k, v]), ...Object.entries(S.hiddenShows).map(([k, v]) => ['show', k, v])];
-    main.innerHTML = `<div class="group">Saved shows</div>${saved.length ? saved.map(pickCard).join('') : '<div class="empty">Press ☆ Save on a show to keep it here.</div>'}
-      <div class="group">Hidden</div>${hid.length ? `<div class="card" style="display:block"><table>${hid.map(([t, k, v]) => `<tr><td>${t}</td><td>${esc(v)}</td><td><button data-act="unhide" data-type="${t}" data-key="${esc(k)}">Show again</button></td></tr>`).join('')}</table></div>` : '<div class="hint">Nothing hidden.</div>'}`;
+    setHtml(main, `<div class="group">Saved shows</div>${saved.length ? saved.map(pickCard).join('') : '<div class="empty">Press ☆ Save on a show to keep it here.</div>'}
+      <div class="group">Hidden</div>${hid.length ? `<div class="card" style="display:block"><table>${hid.map(([t, k, v]) => `<tr><td>${t}</td><td>${esc(v)}</td><td><button data-act="unhide" data-type="${t}" data-key="${esc(k)}">Show again</button></td></tr>`).join('')}</table></div>` : '<div class="hint">Nothing hidden.</div>'}`);
   } else {
     const list = visibleList();
-    main.innerHTML = list.length ? list.slice(0, ui.limit).map(pickCard).join('') + more(list.length) : '<div class="empty">No shows match these filters.</div>';
+    setHtml(main, list.length ? list.slice(0, ui.limit).map(pickCard).join('') + more(list.length) : '<div class="empty">No shows match these filters.</div>');
   }
   main.scrollTop = keep;
   // drawer, settings, footer
   const dr = $('#drawer'), open = ui.open && S.events.find(e => e.id === ui.open);
   dr.hidden = !open;
-  if (open) { const t = dr.scrollTop; dr.dataset.id = open.id; dr.innerHTML = detail(open); dr.scrollTop = t; }
+  if (open) { const t = dr.scrollTop; dr.dataset.id = open.id; setHtml(dr, detail(open)); dr.scrollTop = t; }
   const md = $('#modal');
   md.hidden = !ui.settings;
   if (ui.settings && !md.contains(document.activeElement)) md.innerHTML = settingsHtml();
-  $('#foot').innerHTML = (Object.entries(rt.sources).map(([n, s]) => `<span><i class="dot ${s.state}"></i>${esc(n)}: ${esc(s.note)}</span>`).join('')) +
+  setHtml($('#foot'), (Object.entries(rt.sources).map(([n, s]) => `<span><i class="dot ${s.state}"></i>${esc(n)}: ${esc(s.note)}</span>`).join('')) +
     (rt.update ? `<span><i class="dot ok"></i>Updating to version ${esc(rt.update)}…</span>` : '') +
-    (S.lastScan ? `<span>Last scan ${esc(new Date(S.lastScan).toLocaleString())}</span>` : '');
+    (S.lastScan ? `<span>Last scan ${esc(new Date(S.lastScan).toLocaleString())}</span>` : ''));
 }
 
 /* ---------- events ---------- */
 function csvText() {
   const list = ui.tab === 'soon' ? soonList() : visibleList();
-  const cols = ui.tab === 'soon' ? ['score', 'name', 'venue', 'city', 'day', 'market', 'sale', 'maxPrice', 'url'] : ['score', 'name', 'venue', 'city', 'state', 'day', 'site', 'radar', 's0', 's3', 's7', 'total', 'listed', 'getin', 'atp', 'url'];
+  const cols = ui.tab === 'soon' ? ['score', 'name', 'venue', 'city', 'day', 'market', 'sale', 'maxPrice', 'url'] : ['score', 'name', 'venue', 'city', 'state', 'day', 'site', 'radar', 's0', 's3', 's7', 's14', 's30', 'total', 'listed', 'getin', 'atp', 'url'];
   const cell = v => { let s = String(v ?? ''); if (/^[=+\-@]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
   return [cols.join(','), ...list.map(e => cols.map(c => cell(e[c])).join(','))].join('\n');
 }
@@ -288,31 +298,34 @@ document.addEventListener('click', async e => {
     case 'csv': return call('saveCsv', csvText());
     case 'close': ui.open = null; return render();
     case 'details': ui.open = id; return render();
-    case 'watch': return call('watch', id);
+    case 'watch': S.watch[id] ? delete S.watch[id] : S.watch[id] = true; ver++; render(); return call('watch', id);
     case 'check': case 'pull': return call(act, id);
-    case 'unhide': return call('unhide', t.dataset.type, t.dataset.key);
+    case 'unhide': delete (t.dataset.type === 'artist' ? S.hiddenArtists : S.hiddenShows)[t.dataset.key]; ver++; render(); return call('unhide', t.dataset.type, t.dataset.key);
     case 'hideShow':
-      if (up) { const u = S.upcoming.find(x => upId(x) === up.dataset.up); return u && call('hideShow', up.dataset.up, `${u.name} · ${u.venue} · ${u.day}`); }
-      return ev && call('hideShow', ev.id, `${ev.name} · ${ev.venue} · ${ev.day}`);
+      if (up) { const u = S.upcoming.find(x => upId(x) === up.dataset.up); if (!u) return; const lab = `${u.name} · ${u.venue} · ${u.day}`; S.hiddenShows[up.dataset.up] = lab; ver++; render(); return call('hideShow', up.dataset.up, lab); }
+      if (!ev) return;
+      { const lab = `${ev.name} · ${ev.venue} · ${ev.day}`; S.hiddenShows[ev.id] = lab; ver++; render(); return call('hideShow', ev.id, lab); }
     case 'hideArtist': {
       const x = ev || (up && S.upcoming.find(u => upId(u) === up.dataset.up));
-      return x && call('hideArtist', L.artistKey(x.name), x.name);
+      if (!x) return;
+      S.hiddenArtists[L.artistKey(x.name)] = x.name; ver++; render(); return call('hideArtist', L.artistKey(x.name), x.name);
     }
   }
 });
 document.addEventListener('change', e => {
   const t = e.target;
-  if (t.dataset.set) return call('setSetting', t.dataset.set, t.type === 'checkbox' ? t.checked : t.value);
-  if (t.dataset.list) return call('setList', t.dataset.list, t.checked);
+  if (t.dataset.set) { const v = t.type === 'checkbox' ? t.checked : t.value; S.settings[t.dataset.set] = t.type === 'checkbox' ? v : Math.max(0, Number(v) || 0); ver++; render(); return call('setSetting', t.dataset.set, v); }
+  if (t.dataset.list) { S.settings.lists[t.dataset.list] = t.checked; ver++; render(); return call('setList', t.dataset.list, t.checked); }
   if (t.hasAttribute('data-face')) return call('setFace', t.closest('[data-id]').dataset.id, t.value);
-  if (t.id === 'hideBig') return call('setSetting', 'hideBig', t.checked);
-  if (t.id === 'nosport') return call('setSetting', 'nosport', t.checked);
+  if (t.id === 'hideBig' || t.id === 'nosport') { S.settings[t.id] = t.checked; ver++; render(); return call('setSetting', t.id, t.checked); }
   if (t.id === 'sort') { ui.sort = t.value; render(); }
 });
-$('#q').addEventListener('input', e => { ui.q = e.target.value; ui.limit = 40; render(); });
+let qTimer = null;
+$('#q').addEventListener('input', e => { ui.q = e.target.value; ui.limit = 40; clearTimeout(qTimer); qTimer = setTimeout(render, 140); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (ui.settings) ui.settings = false; else ui.open = null; render(); } });
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') { ui.settings = false; render(); } });
 
-window.sift.on('state', s => { S = s; render(); });
-window.sift.state().then(s => { S = s; render(); });
+window.sift.on('state', s => { S = s; ver++; render(); });
+window.sift.on('rt', r => { if (S) { S.runtime = r; render(); } });
+window.sift.state().then(s => { S = s; ver++; render(); });
 setInterval(() => { if (S && !S.runtime.active) render(); }, 60e3);

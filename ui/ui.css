@@ -93,3 +93,9 @@ td.good { color:var(--good); } td.bad { color:var(--bad); } td.mid { color:var(-
 .field { display:flex; justify-content:space-between; align-items:center; gap:14px; padding:7px 0; border-bottom:1px solid #18222e; }
 .field span small { display:block; color:var(--faint); }
 .acct { display:flex; gap:8px; align-items:center; }
+
+.sold { display:grid; grid-template-columns:repeat(6,minmax(64px,1fr)); max-width:560px; margin:9px 0 4px; border:1px solid var(--line); border-radius:8px; overflow:hidden; font-variant-numeric:tabular-nums; }
+.sold > div { border-right:1px solid var(--line); min-width:0; } .sold > div:last-child { border-right:0; }
+.sold .h { padding:6px 9px; font-weight:600; font-size:12px; line-height:1.25; background:rgba(255,255,255,.04); border-bottom:1px solid var(--line); }
+.sold .h small { display:block; color:var(--faint); font-weight:500; font-size:11px; }
+.sold .v { padding:6px 9px; text-align:right; font-size:14px; font-weight:600; }
