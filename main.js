@@ -117,7 +117,7 @@ function mergeKnown(rows) {
     const old = map.get(key) || {};
     map.set(key, { ...old, ...k, url: k.url || old.url, sale: k.sale || old.sale });
   }
-  S.known = [...map.values()].filter(k => k.day >= today);
+  S.known = [...map.values()].filter(k => k.day >= today && !L.isParking(k.name));
   const count = {};
   for (const k of S.known) { const v = L.venueKey(k.venue, k.city); (count[v] = count[v] || {})[k.site] = ((count[v] || {})[k.site] || 0) + 1; }
   const learned = {};
@@ -131,6 +131,7 @@ function scoreEvents(raw) {
   const first = !prev.size;
   const out = [];
   for (const e of raw) {
+    if (L.isParking(e.name)) continue;
     if (!(e.s7 >= 3 || e.s30 >= 10 || S.watch[e.id])) continue;
     Object.assign(e, L.scoreEvent(e, artists.get(L.artistKey(e.name)), S.settings));
     const old = prev.get(e.id);
@@ -163,7 +164,7 @@ async function readTicketmetric(w) {
   if (r.error === 'signin') return out();
   if (r.error) problems.push(r.error);
   else {
-    S.upcoming = r.rows.map(u => ({ ...u, day: L.dayOf(u.date), site: L.siteName(u.market) }));
+    S.upcoming = r.rows.filter(u => !L.isParking(u.name)).map(u => ({ ...u, day: L.dayOf(u.date), site: L.siteName(u.market) }));
     mergeKnown(S.upcoming.map(u => ({ name: u.name, venue: u.venue, city: u.city.split(',')[0], day: u.day, site: u.site, url: u.url, sale: u.sale })));
   }
   account('tm', 'ok');

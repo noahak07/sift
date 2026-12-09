@@ -35,7 +35,7 @@ function overlap(a, b) {
   let n = 0; for (const t of A) if (B.has(t)) n++;
   return n / Math.min(A.size, B.size);
 }
-const isParking = n => /\bparking\b/i.test(n || '');
+const isParking = n => /\bparking\b|\bpark\s*(&|and|n)\s*ride\b|\bvehicle\s+(pass|access)\b|\blot\s+pass\b/i.test(n || '');
 const isSports = n => /\bvs\.?\s|\b(NFL|NBA|NHL|MLB|MLS|NCAA|WNBA|UFC|WWE|PBR|Playoff|Bowl|Football|Basketball|Hockey|Baseball|Soccer|Rodeo)\b/i.test(n || '');
 
 // Accepts "2027-04-23T20:00", "04/23/27 08:00 PM", "THU, MAR 18 2027 / 6:30 PM".
@@ -263,7 +263,7 @@ function summarizeSales(sales) {
 // The list of shows to show, after every filter. Used by the window and by the scan (to choose what to check closely).
 function pickList(S, f) {
   const set = S.settings, from = new Date(Date.now() + set.minDays * 864e5).toISOString().slice(0, 10), q = norm(f.q || '');
-  const list = S.events.filter(e => e.day >= from && !S.hiddenShows[e.id] && !S.hiddenArtists[artistKey(e.name)] && e.s7 >= set.min7 &&
+  const list = S.events.filter(e => !isParking(e.name) && e.day >= from && !S.hiddenShows[e.id] && !S.hiddenArtists[artistKey(e.name)] && e.s7 >= set.min7 &&
     (!set.hideBig || e.radar !== 'Big name') && (!set.nosport || !isSports(e.name)) &&
     (!f.site || f.site === 'All' || e.site === f.site) && (!q || norm(e.name + ' ' + e.venue + ' ' + e.city).includes(q)));
   const k = f.sort || 'score';

@@ -104,7 +104,7 @@ const upId = u => `up|${u.day}|${L.norm(u.venue)}|${L.artistKey(u.name)}`;
 
 function soonList() {
   const set = S.settings, q = L.norm(ui.q);
-  return S.upcoming.filter(u => !S.hiddenArtists[L.artistKey(u.name)] && !S.hiddenShows[upId(u)] && (!set.hideBig || !u.big) &&
+  return S.upcoming.filter(u => !L.isParking(u.name) && !S.hiddenArtists[L.artistKey(u.name)] && !S.hiddenShows[upId(u)] && (!set.hideBig || !u.big) &&
     (ui.site === 'All' || u.site === ui.site) && (!set.nosport || !L.isSports(u.name)) && (!q || L.norm(u.name + ' ' + u.venue + ' ' + u.city).includes(q)) && saleTime(u.sale) > Date.now() - 864e5)
     .sort((a, b) => ui.sort === 'score' ? (b.score ?? -1) - (a.score ?? -1) : saleTime(a.sale) - saleTime(b.sale));
 }
