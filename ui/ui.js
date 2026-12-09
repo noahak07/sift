@@ -4,7 +4,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const usd = x => x == null || !isFinite(x) ? '–' : (x < 0 ? '-$' : '$') + Math.abs(Math.round(x)).toLocaleString('en-US');
 const num = x => x == null ? '–' : Number(x).toLocaleString('en-US');
-const https = u => /^https:\/\//.test(u || '') ? u : '';
+const https = u => /^https:\/\//.test(u || '') && !/ticketmaster\.com\/event\/Z/i.test(u) ? u : '';
 const call = (name, ...args) => window.sift.call(name, ...args);
 
 let S = null, ver = 0;
@@ -13,7 +13,7 @@ const memo = new Map();
 function cached(name, deps, fn) { const key = deps.join('|'); const c = memo.get(name); if (c && c.key === key) return c.val; const val = fn(); memo.set(name, { key, val }); return val; }
 // Only touch the page when the text really changed.
 function setHtml(el, html) { if (el.__h !== html) { el.innerHTML = html; el.__h = html; } }
-const ui = { tab: 'picks', open: null, limit: 40, site: 'All', q: '', sort: 'score', settings: false };
+const ui = { salesOpen: {}, salesSec: {}, tab: 'picks', open: null, limit: 40, site: 'All', q: '', sort: 'score', settings: false };
 
 /* ---------- small helpers ---------- */
 const fmtDay = d => { const x = new Date(d + 'T12:00:00'); return isNaN(x) ? d : x.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }); };
@@ -74,7 +74,7 @@ function siteButtons(e) {
   if (link) out.push(logoBtn(site || 'Ticket page', link, 'Open the ' + (site || 'ticket') + ' page'));
   else out.push(logoBtn(site || 'Web', L.searchUrl(e), 'Search for this show on ' + (site || 'Google') + ' (exact page not found yet)', true));
   if (e.vsId) out.push(logoBtn('Vivid', 'https://www.vividseats.com/tickets/production/' + encodeURIComponent(e.vsId), 'Open on Vivid Seats'));
-  if (https(d.seatgeek)) out.push(logoBtn('SeatGeek', d.seatgeek, 'Open on SeatGeek'));
+  if (e.site === 'SeatGeek' && https(d.seatgeek)) out.push(logoBtn('SeatGeek', d.seatgeek, 'Open on SeatGeek'));
   return out.join('');
 }
 
@@ -143,18 +143,16 @@ function soonGroups(list) {
 
 /* ---------- the drawer ---------- */
 function detailBody(e) {
-  const d = S.details[e.id] || {}, face = S.faces[e.id], busy = S.runtime.busy[e.id];
-  const profit = p => face > 0 && p ? `<td class="${p.max > face ? 'good' : 'bad'}">${usd(p.max - face)} (${Math.round((p.max - face) / face * 100)}%)</td>` : '<td>–</td>';
+  const d = S.details[e.id] || {}, busy = S.runtime.busy[e.id];
   let h = `<div class="btns" style="justify-content:flex-start;margin-top:10px">
       <button data-act="check" ${busy ? 'disabled' : ''}>${busy === 'check' ? 'Checking…' : d.checked ? 'Check again' : 'Check this show'}</button>
       <button data-act="pull" ${busy ? 'disabled' : ''} title="Uses one of your DataIQ pulls">${busy === 'pull' ? 'Pulling…' : 'Fresh section sales (DataIQ)'}</button>
-      <label class="calc">Price you can buy at $ <input type="number" min="0" data-face value="${face ?? ''}"></label>
     </div>`;
   if (d.vivid) {
-    h += `<h3>By area</h3><div class="scroll"><table><tr><th>Area</th><th>Vivid listings</th><th>Lowest</th><th>Typical</th><th>Sold (DataIQ)</th><th>Avg sold</th><th>Pay up to</th><th>Profit</th></tr>` +
-      zoneRows(e).map(r => `<tr><td>${esc(r.z.name)}</td><td>${r.z.listings}</td><td>${usd(r.z.low)}</td><td>${usd(r.z.typical)}</td><td>${r.qty || '–'}</td><td>${usd(r.atp)}</td><td>${usd(r.pay && r.pay.max)}${r.proof ? '' : ' <span class="hint">(asks only)</span>'}</td>${profit(r.pay)}</tr>`).join('') + '</table></div>';
+    h += `<h3>By area</h3><div class="scroll"><table><tr><th>Area</th><th>Vivid listings</th><th>Lowest</th><th>Typical</th><th>Sold (DataIQ)</th><th>Avg sold</th><th>Pay up to</th></tr>` +
+      zoneRows(e).map(r => `<tr><td>${esc(r.z.name)}</td><td>${r.z.listings}</td><td>${usd(r.z.low)}</td><td>${usd(r.z.typical)}</td><td>${r.qty || '–'}</td><td>${usd(r.atp)}</td><td>${usd(r.pay && r.pay.max)}${r.proof ? '' : ' <span class="hint">(asks only)</span>'}</td></tr>`).join('') + '</table></div>';
     const iq = soldBySection(d), tm = L.summarizeSales(d.sales || []);
-    h += `<h3>By section, checked against its mirror and the sections next to it</h3><div class="scroll"><table><tr><th>Section</th><th>Listings</th><th>Lowest (buyer pays)</th><th>Neighbors</th><th>Verdict</th><th>Sold (DataIQ)</th><th>Sales (TicketMetric)</th><th>Pay up to</th><th>Profit</th></tr>` +
+    h += `<h3>By section, checked against its mirror and the sections next to it</h3><div class="scroll"><table><tr><th>Section</th><th>Listings</th><th>Lowest (buyer pays)</th><th>Neighbors</th><th>Verdict</th><th>Sold (DataIQ)</th><th>Sales (TicketMetric)</th><th>Pay up to</th></tr>` +
       d.vivid.zones.flatMap(z => z.sections).map(s => {
         const k = L.secKey(s.name), q = iq.get(k), t = tm.get(k);
         const sold = q && q.qty >= 2 ? q.atp : t ? t.median : null;
@@ -162,14 +160,24 @@ function detailBody(e) {
         return `<tr><td>${esc(s.name)}${s.side ? ' <span class="tag warn">side of stage?</span>' : ''}</td><td>${s.listings}</td><td>${usd(s.min)} (${usd(s.minBuyer)})</td>
           <td title="${esc((s.compared || []).join(', '))}">${usd(s.nearby)}${s.mirror ? ` <span class="tag">mirror ${esc(s.mirror.replace(/^.*?(\d+)$/, '$1'))}</span>` : ''}</td>
           <td class="${!s.trust ? 'mid' : s.diff < -0.15 ? 'good' : ''}">${esc(s.verdict)}</td>
-          <td>${q ? `${q.qty} at ${usd(q.atp)}` : '–'}</td><td>${t ? `${t.qty} at ${usd(t.median)}` : '–'}</td><td>${usd(pay && pay.max)}</td>${profit(pay)}</tr>`;
+          <td>${q ? `${q.qty} at ${usd(q.atp)}` : '–'}</td><td>${t ? `${t.qty} at ${usd(t.median)}` : '–'}</td><td>${usd(pay && pay.max)}</td></tr>`;
       }).join('') + '</table></div>';
   } else h += '<p class="hint">Not checked on Vivid yet. Press "Check this show", or scan.</p>';
   if (d.zones && d.zones.data) h += `<h3>DataIQ totals: ${num(d.zones.data.total && d.zones.data.total.qty)} sold (pulled ${esc(new Date(d.zones.pulledAt).toLocaleString())})</h3><div class="scroll"><table><tr><th>Zone</th><th>Sold</th><th>Average price</th></tr>` +
     d.zones.data.zones.map(z => `<tr><td>${esc(z.name)}</td><td>${num(z.qty)}</td><td>${usd(z.atp)}</td></tr>`).join('') + '</table></div>';
-  if (d.sales && d.sales.length) h += `<h3>Individual sales (TicketMetric, before fees): newest ${num(d.sales.length)}${d.salesTotal > d.sales.length ? ' of ' + num(d.salesTotal) : ''}</h3><div class="scroll"><table><tr><th>Date</th><th>Section</th><th>Row</th><th>Qty</th><th>Price each</th></tr>` +
-    d.sales.map(s => `<tr><td>${esc(s.date)}</td><td>${esc(s.section)}</td><td>${esc(s.row)}</td><td>${s.qty}</td><td>${usd(s.price)}</td></tr>`).join('') + '</table></div>';
-  else if (d.salesNote) h += `<p class="hint">TicketMetric: ${esc(d.salesNote)}.</p>`;
+  if (d.sales && d.sales.length) {
+    const open = ui.salesOpen[e.id];
+    h += `<div class="btns" style="justify-content:flex-start;margin-top:10px"><button data-act="toggleSales">${open ? 'Hide' : 'Show'} individual sales (${num(d.sales.length)}${d.salesTotal > d.sales.length ? ' of ' + num(d.salesTotal) : ''})</button></div>`;
+    if (open) {
+      const secs = [...new Set(d.sales.map(s => s.section || ''))].sort((x, y) => x.localeCompare(y, undefined, { numeric: true }));
+      const pick = ui.salesSec[e.id] || '';
+      const rows = pick ? d.sales.filter(s => (s.section || '') === pick) : d.sales;
+      h += `<div class="calc" style="margin:8px 0 4px">Section <select data-salesec><option value="">All sections (${d.sales.length})</option>${secs.map(x => `<option value="${esc(x)}" ${x === pick ? 'selected' : ''}>${esc(x || '(none)')} (${d.sales.filter(s => (s.section || '') === x).length})</option>`).join('')}</select>
+        <span class="hint">Newest ${num(rows.length)} shown.</span></div>
+        <div class="scroll"><table><tr><th>Date</th><th>Section</th><th>Row</th><th>Qty</th><th>Price each</th></tr>` +
+        rows.map(s => `<tr><td>${esc(s.date)}</td><td>${esc(s.section)}</td><td>${esc(s.row)}</td><td>${s.qty}</td><td>${usd(s.price)}</td></tr>`).join('') + '</table></div>';
+    }
+  } else if (d.salesNote) h += `<p class="hint">TicketMetric: ${esc(d.salesNote)}.</p>`;
   return h;
 }
 
@@ -186,7 +194,7 @@ function settingsHtml() {
     <h3>Accounts</h3>${acct('dataiq', 'DataIQ')}${acct('tm', 'TicketMetric')}
     <p class="hint">Signing in with the button opens the site's own page. Saving a login is optional and only lets Sift sign back in for you.</p>
     <h3>Your numbers</h3>
-    ${num_('fee', 'Selling fee %', 'Taken off the sale price')}${num_('cushion', 'Safety cushion %', 'Room for prices to slip')}
+    ${num_('cushion', 'Safety cushion %', 'Room for prices to slip')}
     <h3>What counts as a pick</h3>
     ${num_('min7', 'At least this many sold in 7 days')}${num_('minDays', 'Show is at least this many days away')}${num_('bigName', 'Call an act a big name after this many resales', 'Big names are hidden by default')}
     <h3>How much each scan checks closely</h3>
@@ -237,7 +245,6 @@ function render() {
   setHtml($('#sites'), ['All', ...L.SITES].filter(s => s === 'All' || count[s] || ui.site === s).map(s => `<button data-site="${s}" class="${ui.site === s ? 'on' : ''}">${s}<small>${s === 'All' ? num(base.length) : num(count[s] || 0)}</small></button>`).join(''));
   // list
   const main = $('#list'), keep = main.scrollTop;
-  if (document.activeElement && document.activeElement.hasAttribute && document.activeElement.hasAttribute('data-face')) return;
   const more = n => n > ui.limit ? `<div class="empty"><button data-act="more">Show more (${num(n - ui.limit)} left)</button></div>` : '';
   if (!S.lastScan && !S.events.length) {
     const ok = k => rt.accounts[k] === 'ok' ? '✓ ' : '';
@@ -300,6 +307,7 @@ document.addEventListener('click', async e => {
       $('#modal').innerHTML = settingsHtml(); return render();
     }
     case 'more': ui.limit += 40; return render();
+    case 'toggleSales': ui.salesOpen[id] = !ui.salesOpen[id]; return render();
     case 'csv': return call('saveCsv', csvText());
     case 'watch': S.watch[id] ? delete S.watch[id] : S.watch[id] = true; ver++; render(); return call('watch', id);
     case 'check': case 'pull': return call(act, id);
@@ -319,7 +327,7 @@ document.addEventListener('change', e => {
   const t = e.target;
   if (t.dataset.set) { const v = t.type === 'checkbox' ? t.checked : t.value; S.settings[t.dataset.set] = t.type === 'checkbox' ? v : Math.max(0, Number(v) || 0); ver++; render(); return call('setSetting', t.dataset.set, v); }
   if (t.dataset.list) { S.settings.lists[t.dataset.list] = t.checked; ver++; render(); return call('setList', t.dataset.list, t.checked); }
-  if (t.hasAttribute('data-face')) return call('setFace', t.closest('[data-id]').dataset.id, t.value);
+  if (t.hasAttribute('data-salesec')) { ui.salesSec[t.closest('[data-id]').dataset.id] = t.value; return render(); }
   if (t.id === 'hideBig' || t.id === 'nosport') { S.settings[t.id] = t.checked; ver++; render(); return call('setSetting', t.id, t.checked); }
   if (t.id === 'sort') { ui.sort = t.value; render(); }
 });

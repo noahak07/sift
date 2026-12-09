@@ -49,6 +49,11 @@ function loadState() {
   S = { ...S, ...o };
   S.settings = { ...DEFAULTS, ...(o.settings || {}), lists: { ...DEFAULTS.lists, ...((o.settings || {}).lists || {}) } };
   // One-time move from the old small limits to "every show" (0).
+  // Drop guessed Ticketmaster pages saved by older versions: ids starting with Z are not real page addresses (they give a 404).
+  const bad = u => /ticketmaster\.com\/event\/Z/i.test(u || '');
+  for (const e of S.events || []) if (e.urlFallback || bad(e.url)) { e.url = ''; e.urlFallback = false; }
+  for (const k of S.known || []) if (bad(k.url)) k.url = '';
+  for (const e of S.upcoming || []) if (bad(e.url)) e.url = '';
   if (!(o.settings || {}).allShows) { S.settings.deepCount = 0; S.settings.salesCount = 0; S.settings.linkCount = 0; S.settings.allShows = 1; }
 }
 let saveTimer = null;
@@ -449,14 +454,22 @@ const LOGO_HOSTS = { AXS: 'axs.com', Ticketmaster: 'ticketmaster.com', SeatGeek:
 const logosFile = () => path.join(app.getPath('userData'), 'logos.json');
 let logos = {};
 const logosReady = (async () => {
+  await app.whenReady();
   try { logos = JSON.parse(fs.readFileSync(logosFile(), 'utf8')); } catch { logos = {}; }
   let changed = false;
   await Promise.all(Object.entries(LOGO_HOSTS).filter(([k]) => !logos[k]).map(async ([k, host]) => {
     try {
-      const r = await require('electron').net.fetch('https://www.google.com/s2/favicons?domain=' + host + '&sz=64');
-      if (!r.ok) return;
-      const buf = Buffer.from(await r.arrayBuffer());
-      if (buf.length > 100 && buf.length < 60000) { logos[k] = 'data:' + (r.headers.get('content-type') || 'image/png').split(';')[0] + ';base64,' + buf.toString('base64'); changed = true; }
+      // Try a few icon sources in turn; the first usable image wins.
+      for (const u of ['https://www.google.com/s2/favicons?domain=' + host + '&sz=64', 'https://icons.duckduckgo.com/ip3/' + host + '.ico', 'https://' + host + '/favicon.ico']) {
+        try {
+          const r = await require('electron').net.fetch(u);
+          if (!r.ok) continue;
+          const type = (r.headers.get('content-type') || '').split(';')[0];
+          if (!/^image\//.test(type)) continue;
+          const buf = Buffer.from(await r.arrayBuffer());
+          if (buf.length > 100 && buf.length < 60000) { logos[k] = 'data:' + type + ';base64,' + buf.toString('base64'); changed = true; return; }
+        } catch { /* try the next one */ }
+      }
     } catch { /* the button falls back to the site's name */ }
   }));
   if (changed) { try { fs.writeFileSync(logosFile(), JSON.stringify(logos)); } catch { /* ignore */ } }

@@ -87,7 +87,7 @@ function tagSites(events, known, venueSites) {
   for (const k of known) { if (!byDay.has(k.day)) byDay.set(k.day, []); byDay.get(k.day).push(k); }
   for (const e of events) {
     // Never guess a Ticketmaster page for a show that may be sold elsewhere (AXS and others): a link is only kept once it is confirmed.
-    if (e.urlFallback) { e.url = ''; e.urlFallback = false; }
+    if (e.urlFallback || /ticketmaster\.com\/event\/Z/i.test(e.url || '')) { e.url = ''; e.urlFallback = false; }
     const hit = (byDay.get(e.day) || []).find(k => sameEvent(k, e));
     if (hit) { e.site = hit.site; e.siteHow = 'confirmed'; if (hit.url) { e.url = hit.url; e.urlFallback = false; } e.sale = hit.sale || e.sale; hit.matched = true; continue; }
     if (/^[0-9A-F]{16}$/.test(e.tmId || '')) { e.site = 'Ticketmaster'; e.siteHow = 'id'; e.url = 'https://www.ticketmaster.com/event/' + e.tmId; e.urlFallback = false; continue; }
@@ -251,7 +251,7 @@ function payUpTo(typical, soldAvg, settings, side) {
   if (typical == null && soldAvg == null) return null;
   let resale = typical == null ? soldAvg : soldAvg == null ? typical : Math.min(typical, soldAvg);
   if (side) resale *= 0.8;
-  return { resale, max: resale * (1 - (settings.cushion ?? 10) / 100) * (1 - (settings.fee ?? 3) / 100) };
+  return { resale, max: resale * (1 - (settings.cushion ?? 10) / 100)  };
 }
 
 function summarizeSales(sales) {
