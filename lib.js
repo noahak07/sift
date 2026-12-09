@@ -2,7 +2,7 @@
 (function (root) {
 'use strict';
 
-const SITES = ['Ticketmaster', 'AXS', 'SeatGeek', 'Dice', 'AdmitOne', 'Eventim', 'Other', 'Unknown'];
+const SITES = ['Ticketmaster', 'AXS', 'SeatGeek', 'Dice', 'AdmitOne', 'TicketWeb', 'Etix', 'Eventim', 'See Tickets', 'Tixr', 'Eventbrite', 'Universe', 'Other', 'Unknown'];
 
 // AXS venues seen on TicketMetric's AXS lists. Used only as a "likely" guess; the list grows with each run.
 const SEED_AXS = [
@@ -52,6 +52,9 @@ function dayOf(s) {
   return '';
 }
 
+// The site a ticket page really belongs to, read from its address (TicketWeb pages are not Ticketmaster pages, even though one company owns both).
+const HOSTS = [[/axs\.com/i, 'AXS'], [/dice\.fm/i, 'Dice'], [/ticketweb\.com/i, 'TicketWeb'], [/etix\.com/i, 'Etix'], [/eventim\./i, 'Eventim'], [/seetickets|see\.tickets/i, 'See Tickets'], [/tixr\.com/i, 'Tixr'], [/eventbrite\./i, 'Eventbrite'], [/universe\.com/i, 'Universe'], [/admitone/i, 'AdmitOne'], [/seatgeek\.com/i, 'SeatGeek'], [/(ticketmaster|livenation)\./i, 'Ticketmaster']];
+function siteFromUrl(u) { let h = ''; try { h = new URL(u).hostname; } catch { return ''; } for (const [re, n] of HOSTS) if (re.test(h)) return n; return ''; }
 function siteName(s) {
   const t = String(s || '').toLowerCase();
   if (/axs/.test(t)) return 'AXS';
@@ -60,6 +63,12 @@ function siteName(s) {
   if (/\bdice\b/.test(t)) return 'Dice';
   if (/admit ?one/.test(t)) return 'AdmitOne';
   if (/eventim/.test(t)) return 'Eventim';
+  if (/ticketweb/.test(t)) return 'TicketWeb';
+  if (/etix/.test(t)) return 'Etix';
+  if (/see ?tickets/.test(t)) return 'See Tickets';
+  if (/tixr/.test(t)) return 'Tixr';
+  if (/eventbrite/.test(t)) return 'Eventbrite';
+  if (/universe/.test(t)) return 'Universe';
   return t ? 'Other' : 'Unknown';
 }
 
@@ -99,6 +108,7 @@ function tagSites(events, known, venueSites) {
     if (z) { e.site = 'Ticketmaster'; e.siteHow = 'id'; continue; }
     e.site = 'Unknown'; e.siteHow = '';
   }
+  for (const e of events) { if (e.url && !e.urlFallback) { const s = siteFromUrl(e.url); if (s) e.site = s; } }
   return events;
 }
 
@@ -307,6 +317,6 @@ function searchUrl(e) {
   }
 }
 
-const api = { pickStats, searchUrl, pickList, SITES, SEED_AXS, norm, artistKey, overlap, isParking, isSports, dayOf, siteName, sameEvent, venueKey, tagSites, artistStats, scoreEvent, scoreUpcoming, analyzeSections, secKey, payUpTo, summarizeSales, median, zoneRank };
+const api = { siteFromUrl, pickStats, searchUrl, pickList, SITES, SEED_AXS, norm, artistKey, overlap, isParking, isSports, dayOf, siteName, sameEvent, venueKey, tagSites, artistStats, scoreEvent, scoreUpcoming, analyzeSections, secKey, payUpTo, summarizeSales, median, zoneRank };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Lib = api;
 })(typeof self !== 'undefined' ? self : this);

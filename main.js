@@ -56,6 +56,7 @@ function loadState() {
   const bad = u => /ticketmaster\.com\/event\/Z/i.test(u || '');
   for (const e of S.events || []) if (e.urlFallback || bad(e.url)) { e.url = ''; e.urlFallback = false; }
   for (const k of S.known || []) if (bad(k.url)) k.url = '';
+  for (const e of S.events || []) if (e.url && !e.urlFallback) { const s = L.siteFromUrl(e.url); if (s) e.site = s; }
   for (const e of S.upcoming || []) if (bad(e.url)) e.url = '';
   if (!(o.settings || {}).allShows) { S.settings.deepCount = 0; S.settings.salesCount = 0; S.settings.linkCount = 0; S.settings.allShows = 1; }
 }
@@ -453,8 +454,8 @@ async function pageTitle(url) {
     const loaded = new Promise(res => { w.webContents.once('did-finish-load', res); w.webContents.once('did-fail-load', res); setTimeout(res, 15000); });
     w.loadURL(url).catch(() => {});
     await loaded; await sleep(1500);
-    return w.webContents.getTitle();
-  } catch { return ''; } finally { if (w && !w.isDestroyed()) w.destroy(); }
+    return { title: w.webContents.getTitle(), url: w.webContents.getURL() };
+  } catch { return { title: '', url: '' }; } finally { if (w && !w.isDestroyed()) w.destroy(); }
 }
 const bg = { checking: false, asking: false, errorUntil: 0, notified: false };
 async function verifyTick() {
@@ -464,13 +465,18 @@ async function verifyTick() {
   if (!e) return;
   bg.checking = true;
   try {
-    const title = await pageTitle(e.url);
+    const { title, url: finalUrl } = await pageTitle(e.url);
     const ok = titleVerdict(title, e);
     S.urlChecks[e.tmId] = { ok, at: Date.now() };
     if (ok === false) {
       log('wrong ticketmaster page', e.name, '|', e.day, '|', title);
       e.tmBad = true; e.url = ''; e.site = 'Unknown'; e.siteHow = ''; retag(); save(); pushBg();
-    } else save();
+    } else {
+      // Ticketmaster addresses sometimes forward to TicketWeb or another seller: keep the real page and name.
+      const real = L.siteFromUrl(finalUrl);
+      if (ok && real && /^https:/.test(finalUrl) && finalUrl !== e.url) { e.url = finalUrl; e.site = real; mergeKnown([{ name: e.name, venue: e.venue, city: e.city, day: e.day, site: real, url: finalUrl }]); pushBg(); }
+      save();
+    }
   } catch (x) { log('verify', x.message); } finally { bg.checking = false; }
 }
 
@@ -534,7 +540,7 @@ async function tmapiTick() {
       st.found++;
       if (hadHex && !r.url.includes(cur.tmId)) { S.urlChecks[cur.tmId] = { ok: false, at: Date.now() }; cur.tmBad = true; log('wrong ticketmaster page (api)', cur.name, '|', cur.day, '|', r.url); }
       else if (hadHex) S.urlChecks[cur.tmId] = { ok: true, at: Date.now() };
-      cur.url = r.url; cur.urlFallback = false; cur.site = L.siteName(new URL(r.url).hostname); if (cur.site === 'Other') cur.site = 'Ticketmaster'; cur.siteHow = 'confirmed';
+      cur.url = r.url; cur.urlFallback = false; cur.site = L.siteFromUrl(r.url) || 'Ticketmaster'; cur.siteHow = 'confirmed';
       mergeKnown([{ name: cur.name, venue: cur.venue, city: cur.city, day: cur.day, site: cur.site, url: cur.url }]);
       pushBg();
     }

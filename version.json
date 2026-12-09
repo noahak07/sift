@@ -1,5 +1,5 @@
 {
- "version": "1.0.13",
+ "version": "1.0.14",
  "files": [
   {
    "path": "ai.js",
@@ -15,15 +15,15 @@
   },
   {
    "path": "lib.js",
-   "sha256": "081d236d5974635e63e8c0e29a806b4c854d6d51cf97d6648da25a1837af715d"
+   "sha256": "d168a17daed0f0ebd7f7fc1e3ede1040a7862a4834dd25ea6af73f37fca983df"
   },
   {
    "path": "main.js",
-   "sha256": "91a9634c49dab2625593c30334a0faf3683d3f088989477a5604480dadf52c4a"
+   "sha256": "62b72236a723df44fb8a51da015cc8351ccc587ba753147250face39541d0b6e"
   },
   {
    "path": "package.json",
-   "sha256": "08e211cb5ce728a68f284769e349e7b3ad03b836d0a59998336014631c5418a3"
+   "sha256": "8ccb4d93e81eaa225595725298f22ca7eacec4e1d16302df57dc2334d879a59e"
   },
   {
    "path": "preload.js",
