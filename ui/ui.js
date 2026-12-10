@@ -102,7 +102,7 @@ function pickCard(e) {
   return `<article class="card" data-id="${esc(e.id)}">
     <div class="scorebox"><div class="ring ${cls}" style="--p:${e.score}"><span>${e.score}</span></div><span class="tier">${label}</span></div>
     <div class="body">
-      <div class="title">${esc(e.name)}<span class="tag site">${esc(e.site)}${e.siteHow === 'venue' ? ' (guess)' : e.siteHow === 'ai' ? ' (AI found)' : ''}</span><span class="tag">${esc(e.radar)}</span>${e.isNew ? '<span class="tag new">NEW</span>' : ''}${S.watch[e.id] ? '<span class="tag warn">★ saved</span>' : ''}</div>
+      <div class="title">${esc(e.name)}<span class="tag site">${L.catOf(e) === 'Other' && e.site !== 'Other' && e.site !== 'Unknown' ? 'Other <small>(maybe ' + esc(e.site) + ')</small>' : esc(L.catOf(e)) + (e.siteHow === 'ai' ? ' (AI found)' : '')}</span><span class="tag">${esc(e.radar)}</span>${e.isNew ? '<span class="tag new">NEW</span>' : ''}${S.watch[e.id] ? '<span class="tag warn">★ saved</span>' : ''}</div>
       <div class="meta">${esc(e.venue)} · ${esc(e.city)}${e.state ? ', ' + esc(e.state) : ''} · ${esc(fmtDay(e.day))} · in ${daysAway(e.day)} days${e.cap ? ' · holds ' + num(e.cap) : ''}</div>
       ${soldStrip(e)}
       <div class="stats">
@@ -148,7 +148,7 @@ function allList() {
     const up = new Map(S.upcoming.map(x => [keyOf(x), x]));
     const rows = [];
     for (const e of S.events) { if (L.isParking(e.name)) continue; const x = up.get(keyOf(e)); rows.push({ ...e, from: e.siteHow === 'confirmed' || e.siteHow === 'ai' || x ? 'Both' : 'DataIQ', sale: x ? x.sale : '', maxPrice: x ? x.maxPrice : null }); }
-    for (const t of S.tmOnly || []) rows.push({ ...t, from: 'TicketMetric' });
+    for (const t of S.tmOnly || []) rows.push({ ...t, siteHow: 'confirmed', from: 'TicketMetric' });
     const q = L.norm(ui.q || '');
     const list = rows.filter(r => !q || L.norm(r.name + ' ' + r.venue + ' ' + (r.city || '')).includes(q));
     const k = ui.sort;
@@ -300,7 +300,7 @@ function render() {
   setHtml($('#sort'), sorts.map(([v, t]) => `<option value="${v}" ${ui.sort === v ? 'selected' : ''}>${t}</option>`).join(''));
   // sites
   const base = ui.tab === 'all' ? allList() : ui.tab === 'soon' ? S.upcoming : cached('base', [ver, ui.q, ui.gmin, ui.gmax], () => L.pickList(S, { site: 'All', q: ui.q, gmin: ui.gmin, gmax: ui.gmax }));
-  const count = cached('count', [ver, ui.tab, ui.q, ui.gmin, ui.gmax], () => { const c = {}; for (const e of base) c[e.site] = (c[e.site] || 0) + 1; return c; });
+  const count = cached('count', [ver, ui.tab, ui.q, ui.gmin, ui.gmax], () => { const c = {}; for (const e of base) { const k = ui.tab === 'soon' ? e.site : L.catOf(e); c[k] = (c[k] || 0) + 1; } return c; });
   setHtml($('#sites'), ['All', ...L.SITES].filter(s => s === 'All' || count[s] || ui.site === s).map(s => `<button data-site="${s}" class="${ui.site === s ? 'on' : ''}">${s}<small>${s === 'All' ? num(base.length) : num(count[s] || 0)}</small></button>`).join(''));
   // list
   const main = $('#list'), keep = main.scrollTop;
@@ -314,7 +314,7 @@ function render() {
       <li>Press <b>Scan</b> at the top. The first scan takes a few minutes.</li></ol></div>`);
   } else if (ui.tab === 'all') {
     main.__cards = null;
-    const all = allList(), list = ui.site === 'All' ? all : all.filter(r => r.site === ui.site);
+    const all = allList(), list = ui.site === 'All' ? all : all.filter(r => L.catOf(r) === ui.site);
     setHtml(main, `<div class="hint" style="margin:4px 2px 10px">${num(S.events.length)} shows from DataIQ and ${num((S.tmOnly || []).length)} more only on TicketMetric. ${num(list.length)} shown with your search and site filter. Settings like minimum sold do not apply here.</div>` + allRows(list.slice(0, ui.limit * 3)) + (list.length > ui.limit * 3 ? `<div class="empty"><button data-act="more">Show more (${num(list.length - ui.limit * 3)} left)</button></div>` : ''));
   } else if (ui.tab === 'soon') {
     const list = soonList();

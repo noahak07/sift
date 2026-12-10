@@ -282,7 +282,7 @@ function pickList(S, f) {
   const list = S.events.filter(e => !isParking(e.name) && e.day >= from && !S.hiddenShows[e.id] && !S.hiddenArtists[artistKey(e.name)] && e.s7 >= set.min7 &&
     (!set.hideBig || e.radar !== 'Big name') && (!set.nosport || !isSports(e.name)) &&
     (!(f.gmin > 0) || (e.getin != null && e.getin >= f.gmin)) && (!(f.gmax > 0) || (e.getin != null && e.getin <= f.gmax)) &&
-    (!f.site || f.site === 'All' || e.site === f.site) && (!q || norm(e.name + ' ' + e.venue + ' ' + e.city).includes(q)));
+    (!f.site || f.site === 'All' || catOf(e) === f.site) && (!q || norm(e.name + ' ' + e.venue + ' ' + e.city).includes(q)));
   const k = f.sort || 'score';
   if (k === 'getin') return list.sort((a, b) => (a.getin ?? 1e9) - (b.getin ?? 1e9));
   return list.sort(k === 'day' ? (a, b) => a.day.localeCompare(b.day) : (a, b) => (b[k] ?? -1) - (a[k] ?? -1));
@@ -317,6 +317,8 @@ function searchUrl(e) {
   }
 }
 
-const api = { siteFromUrl, pickStats, searchUrl, pickList, SITES, SEED_AXS, norm, artistKey, overlap, isParking, isSports, dayOf, siteName, sameEvent, venueKey, tagSites, artistStats, scoreEvent, scoreUpcoming, analyzeSections, secKey, payUpTo, summarizeSales, median, zoneRank };
+// The group a show is filed under. Until a real ticket page is found (or TicketMetric names the site), it sits in Other; once found it moves to its own group.
+const catOf = e => ((e.url && !e.urlFallback) || e.siteHow === 'confirmed' || e.siteHow === 'ai') && e.site && e.site !== 'Unknown' ? e.site : 'Other';
+const api = { catOf, siteFromUrl, pickStats, searchUrl, pickList, SITES, SEED_AXS, norm, artistKey, overlap, isParking, isSports, dayOf, siteName, sameEvent, venueKey, tagSites, artistStats, scoreEvent, scoreUpcoming, analyzeSections, secKey, payUpTo, summarizeSales, median, zoneRank };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Lib = api;
 })(typeof self !== 'undefined' ? self : this);
