@@ -16,7 +16,9 @@ function cached(name, deps, fn) { const key = deps.join('|'); const c = memo.get
 function setCards(el, items, tail) {
   const old = el.__cards, same = old && old.items.length === items.length && old.tail === tail && old.items.every((o, i) => o.id === items[i].id);
   if (!same) { el.innerHTML = items.map(x => x.html).join('') + tail; el.__cards = { items, tail }; el.__h = null; return; }
-  items.forEach((x, i) => { if (old.items[i].html !== x.html) { const t = document.createElement('template'); t.innerHTML = x.html; el.children[i].replaceWith(t.content.firstElementChild); } });
+  items.forEach((x, i) => { if (old.items[i].html !== x.html) { const t = document.createElement('template'); t.innerHTML = x.html; const cur = el.children[i], a = document.activeElement, keep = a && cur.contains(a) && a.dataset && a.dataset.sf ? { k: a.dataset.sf, s: a.selectionStart, e: a.selectionEnd } : null;
+    cur.replaceWith(t.content.firstElementChild);
+    if (keep) { const n = el.children[i].querySelector(`[data-sf="${keep.k}"]`); if (n) { n.focus(); try { n.setSelectionRange(keep.s, keep.e); } catch { /* select box */ } } } } });
   el.__cards = { items, tail };
 }
 let lastScroll = 0, softTimer = null;
@@ -177,22 +179,19 @@ function soonGroups(list) {
 
 /* ---------- the drawer ---------- */
 // Individual sales, shown in the empty middle of the card, with a filter above Section, Row and Qty.
+const salesMatch = (s, f) => (!f.section || String(s.section || '').toLowerCase().includes(f.section.toLowerCase().trim())) && (!f.row || String(s.row || '').toLowerCase().includes(f.row.toLowerCase().trim())) && (!f.qty || String(s.qty) === f.qty);
+const salesBody = (all, f) => { const rows = all.filter(s => salesMatch(s, f)); return { rows, html: rows.map(s => `<tr><td>${esc(s.date)}</td><td>${esc(s.section)}</td><td>${esc(s.row)}</td><td>${s.qty}</td><td>${usd(s.price)}</td></tr>`).join('') || '<tr><td colspan="5" class="hint">No sales match.</td></tr>' }; };
+const salesCount = (rows, all, d) => `${num(rows.length)} of ${num(all.length)}${d.salesTotal > all.length ? ' (newest ' + num(all.length) + ' of ' + num(d.salesTotal) + ')' : ''}`;
 function salesPanel(e) {
   const d = S.details[e.id] || {};
   if (!ui.salesOpen[e.id] || !d.sales || !d.sales.length) return '';
-  const f = ui.salesF[e.id] || {}, all = d.sales;
-  const opts = (key, label) => {
-    const vals = [...new Set(all.map(s => String(s[key] ?? '')))].sort((x, y) => x.localeCompare(y, undefined, { numeric: true }));
-    return `<select data-sf="${key}"><option value="">${label}</option>${vals.map(v => `<option value="${esc(v)}" ${v === (f[key] || '') ? 'selected' : ''}>${esc(v || '(none)')}</option>`).join('')}</select>`;
-  };
-  const rows = all.filter(s => (!f.section || String(s.section || '') === f.section) && (!f.row || String(s.row || '') === f.row) && (!f.qty || String(s.qty) === f.qty));
+  const f = ui.salesF[e.id] || {}, all = d.sales, b = salesBody(all, f);
+  const qtys = [...new Set(all.map(s => String(s.qty)))].sort((x, y) => x - y);
   const active = f.section || f.row || f.qty;
   return `<div class="salesbox">
-    <div class="sbhead"><b>Individual sales</b> <span class="hint">${num(rows.length)} of ${num(all.length)}${d.salesTotal > all.length ? ' (newest ' + num(all.length) + ' of ' + num(d.salesTotal) + ')' : ''}</span>${active ? ' <button data-act="clearSales" class="mini">Clear filters</button>' : ''}</div>
-    <div class="scroll"><table class="sales"><thead>
-      <tr><th>Date</th><th>Section</th><th>Row</th><th>Qty</th><th>Each</th></tr>
-      <tr class="flt"><th></th><th>${opts('section', 'All')}</th><th>${opts('row', 'All')}</th><th>${opts('qty', 'All')}</th><th></th></tr>
-    </thead><tbody>${rows.map(s => `<tr><td>${esc(s.date)}</td><td>${esc(s.section)}</td><td>${esc(s.row)}</td><td>${s.qty}</td><td>${usd(s.price)}</td></tr>`).join('') || '<tr><td colspan="5" class="hint">No sales match these filters.</td></tr>'}</tbody></table></div>
+    <div class="sbhead"><b>Individual sales</b> <span class="hint" data-sc>${salesCount(b.rows, all, d)}</span></div>
+    <div class="sbfilter"><input type="search" data-sf="section" placeholder="Section" value="${esc(f.section || '')}" autocomplete="off" spellcheck="false"><input type="search" data-sf="row" placeholder="Row" value="${esc(f.row || '')}" autocomplete="off" spellcheck="false"><select data-sf="qty"><option value="">Qty</option>${qtys.map(v => `<option value="${esc(v)}" ${v === (f.qty || '') ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>${active ? '<button data-act="clearSales" class="mini">Clear</button>' : ''}</div>
+    <div class="scroll"><table class="sales"><thead><tr><th>Date</th><th>Section</th><th>Row</th><th>Qty</th><th>Each</th></tr></thead><tbody>${b.html}</tbody></table></div>
   </div>`;
 }
 
@@ -242,8 +241,10 @@ function settingsHtml() {
     <div class="field"><span>Ticketmaster API key<small>${sv.tmapi ? 'Saved on this PC, encrypted by Windows. Sift is checking Ticketmaster pages in the background.' : 'Free from developer.ticketmaster.com. Paste the Consumer Key only. It finds the exact Ticketmaster page for each show and fixes wrong ones. Up to about 4,700 lookups a day.'}${ui.loginMsg && ui.loginMsg.tmapi ? '<br><b style="color:var(--warn,#fbbf24)">' + esc(ui.loginMsg.tmapi) + '</b>' : ''}</small></span>
     ${sv.tmapi ? '<span class="acct"><button data-act="forgetTmKey">Forget key</button></span>' : '<span class="acct"><input id="tk" type="password" placeholder="Consumer Key" autocomplete="off" spellcheck="false" style="width:200px"><button data-act="saveTmKey">Save</button></span>'}</div>
     <h3>AI helper</h3>
-    <div class="field"><span>Find missing ticket pages<small>Keeps working in the background. When the normal lookup finds nothing, Claude searches the web for the real ticket page and the Vivid page. Pages are only kept if the date matches and the page loads. Uses your Claude API key and is billed to you by Anthropic: about a cent per web search, so a few cents per show.</small></span><input type="checkbox" data-set="aiOn" ${s.aiOn ? 'checked' : ''}></div>
-    <div class="field"><span>Claude API key<small>${sv.anthropic ? 'Saved on this PC, encrypted by Windows.' : 'Create one at console.anthropic.com. It starts with sk-ant-'}${ui.loginMsg && ui.loginMsg.anthropic ? '<br><b style="color:var(--warn,#fbbf24)">' + esc(ui.loginMsg.anthropic) + '</b>' : ''}</small></span>
+    <div class="field"><span>Find missing ticket pages<small>Keeps working in the background. When the normal lookup finds nothing, an AI searches the web for the real ticket page and the Vivid page. Pages are only kept if the date matches and the page loads. Gemini is free (about 500 searches a day). Claude costs about a cent per search. With both keys saved, Sift uses Gemini first and Claude only when Gemini's free allowance is used up.</small></span><input type="checkbox" data-set="aiOn" ${s.aiOn ? 'checked' : ''}></div>
+    <div class="field"><span>Gemini API key (free)<small>${sv.gemini ? 'Saved on this PC, encrypted by Windows.' : 'Free at aistudio.google.com/apikey. It starts with AIza'}${ui.loginMsg && ui.loginMsg.gemini ? '<br><b style="color:var(--warn,#fbbf24)">' + esc(ui.loginMsg.gemini) + '</b>' : ''}</small></span>
+    ${sv.gemini ? '<span class="acct"><button data-act="forgetGeminiKey">Forget key</button></span>' : '<span class="acct"><input id="gk" type="password" placeholder="AIza…" autocomplete="off" spellcheck="false" style="width:200px"><button data-act="saveGeminiKey">Save</button></span>'}</div>
+    <div class="field"><span>Claude API key (optional)<small>${sv.anthropic ? 'Saved on this PC, encrypted by Windows.' : 'Create one at console.anthropic.com. It starts with sk-ant-'}${ui.loginMsg && ui.loginMsg.anthropic ? '<br><b style="color:var(--warn,#fbbf24)">' + esc(ui.loginMsg.anthropic) + '</b>' : ''}</small></span>
     ${sv.anthropic ? '<span class="acct"><button data-act="forgetAiKey">Forget key</button></span>' : '<span class="acct"><input id="ak" type="password" placeholder="sk-ant-…" autocomplete="off" spellcheck="false" style="width:200px"><button data-act="saveAiKey">Save</button></span>'}</div>
     ${num_('aiDaily', 'Lookups per day', '0 = no limit. Each looks up one show. Today: ' + ((S.ai && S.ai.n) || 0) + ' looked up, ' + ((S.ai && S.ai.found) || 0) + ' found, ' + ((S.ai && S.ai.searches) || 0) + ' searches')}
     <h3>Your numbers</h3>
@@ -370,6 +371,8 @@ document.addEventListener('click', async e => {
       if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
       $('#modal').innerHTML = settingsHtml(); return render();
     }
+    case 'saveGeminiKey': { const k = $('#gk'); const r = await call('saveGeminiKey', k && k.value); if (k) k.value = ''; ui.loginMsg = r === 'ok' ? {} : { gemini: r }; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); $('#modal').innerHTML = settingsHtml(); return render(); }
+    case 'forgetGeminiKey': ui.loginMsg = {}; await call('forgetGeminiKey'); $('#modal').innerHTML = settingsHtml(); return render();
     case 'saveAiKey': { const k = $('#ak'); const r = await call('saveAiKey', k && k.value); if (k) k.value = ''; ui.loginMsg = r === 'ok' ? {} : { anthropic: r }; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); $('#modal').innerHTML = settingsHtml(); return render(); }
     case 'saveTmKey': { const k = $('#tk'); const r = await call('saveTmKey', k && k.value); if (k) k.value = ''; ui.loginMsg = r === 'ok' ? {} : { tmapi: r }; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); $('#modal').innerHTML = settingsHtml(); return render(); }
     case 'forgetTmKey': ui.loginMsg = {}; await call('forgetTmKey'); $('#modal').innerHTML = settingsHtml(); return render();
@@ -392,11 +395,21 @@ document.addEventListener('click', async e => {
     }
   }
 });
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (!t.hasAttribute || !t.hasAttribute('data-sf') || t.tagName !== 'INPUT') return;
+  const card = t.closest('[data-id]'), id = card.dataset.id, d = S.details[id] || {}, all = d.sales || [];
+  ui.salesF[id] = { ...(ui.salesF[id] || {}), [t.dataset.sf]: t.value };
+  const b = salesBody(all, ui.salesF[id]), box = t.closest('.salesbox');
+  box.querySelector('tbody').innerHTML = b.html; box.querySelector('[data-sc]').textContent = salesCount(b.rows, all, d);
+  const f = ui.salesF[id], has = f.section || f.row || f.qty, row = box.querySelector('.sbfilter'), btn = row.querySelector('[data-act=clearSales]');
+  if (has && !btn) row.insertAdjacentHTML('beforeend', '<button data-act="clearSales" class="mini">Clear</button>'); else if (!has && btn) btn.remove();
+});
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.dataset.set) { const v = t.type === 'checkbox' ? t.checked : t.value; S.settings[t.dataset.set] = t.type === 'checkbox' ? v : Math.max(0, Number(v) || 0); ver++; render(); return call('setSetting', t.dataset.set, v); }
   if (t.dataset.list) { S.settings.lists[t.dataset.list] = t.checked; ver++; render(); return call('setList', t.dataset.list, t.checked); }
-  if (t.hasAttribute('data-sf')) { const id = t.closest('[data-id]').dataset.id; ui.salesF[id] = { ...(ui.salesF[id] || {}), [t.dataset.sf]: t.value }; return render(); }
+  if (t.hasAttribute('data-sf') && t.tagName === 'SELECT') { const id = t.closest('[data-id]').dataset.id; ui.salesF[id] = { ...(ui.salesF[id] || {}), [t.dataset.sf]: t.value }; return render(); }
   if (t.id === 'hideBig' || t.id === 'nosport') { S.settings[t.id] = t.checked; ver++; render(); return call('setSetting', t.id, t.checked); }
   if (t.id === 'sort') { ui.sort = t.value; render(); }
 });

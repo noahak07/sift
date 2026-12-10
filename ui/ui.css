@@ -115,17 +115,19 @@ td.good { color:var(--good); } td.bad { color:var(--bad); } td.mid { color:var(-
 
 .card { content-visibility:auto; contain-intrinsic-size:auto 300px; }
 
-.salesbox { flex:0 1 460px; min-width:300px; align-self:stretch; max-height:260px; display:flex; flex-direction:column; background:#0f1722; border:1px solid var(--line); border-radius:8px; padding:6px 8px; }
-.salesbox .sbhead { font-size:12px; padding:2px 2px 6px; display:flex; gap:8px; align-items:center; }
-.salesbox .scroll { flex:1; overflow:auto; max-height:none; }
+/* the sales panel fills the empty middle of the card and takes its height */
+.salesbox { flex:1 1 340px; max-width:520px; min-width:280px; align-self:stretch; min-height:190px; max-height:300px; display:flex; flex-direction:column; gap:5px; background:#0f1722; border:1px solid var(--line); border-radius:8px; padding:7px 9px; }
+.salesbox .sbhead { font-size:12px; display:flex; gap:8px; align-items:baseline; }
+.salesbox .sbfilter { display:flex; gap:5px; align-items:center; }
+.salesbox .sbfilter input { flex:1 1 0; min-width:0; width:0; font-size:12px; padding:3px 7px; background:#162131; color:inherit; border:1px solid var(--line); border-radius:6px; }
+.salesbox .sbfilter select { flex:0 0 64px; font-size:12px; padding:3px 4px; background:#162131; color:inherit; border:1px solid var(--line); border-radius:6px; }
+.salesbox .mini { font-size:11px; padding:2px 8px; flex:0 0 auto; }
+.salesbox .scroll { flex:1; min-height:0; overflow:auto; max-height:none; }
 .salesbox table { font-size:12px; width:100%; border-collapse:collapse; }
-.salesbox th, .salesbox td { padding:3px 6px; text-align:left; white-space:nowrap; }
-.salesbox thead th { position:sticky; background:#0f1722; z-index:1; }
-.salesbox thead tr:first-child th { top:0; }
-.salesbox thead tr.flt th { top:22px; padding-top:0; }
-.salesbox select { width:100%; max-width:130px; font-size:11px; padding:2px; background:#162131; color:inherit; border:1px solid var(--line); border-radius:5px; }
-.salesbox .mini { font-size:11px; padding:1px 7px; }
-@media (max-width:1300px) { .card { flex-wrap:wrap; } .salesbox { flex:1 1 100%; order:5; } }
+.salesbox th, .salesbox td { padding:3px 8px 3px 0; text-align:left; white-space:nowrap; }
+.salesbox td:first-child, .salesbox th:first-child { padding-left:2px; }
+.salesbox thead th { position:sticky; top:0; background:#0f1722; z-index:1; color:var(--muted,#9aa7b8); font-size:11px; font-weight:600; }
+@media (max-width:1300px) { .card { flex-wrap:wrap; } .salesbox { flex:1 1 100%; max-width:none; order:5; } }
 
 .alltbl { max-height:none; overflow:auto; }
 .alltbl table { width:100%; font-size:12.5px; border-collapse:collapse; }

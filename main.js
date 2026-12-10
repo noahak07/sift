@@ -12,7 +12,7 @@ const VERSION = require('./package.json').version;
 
 if (process.env.SIFT_DATA) app.setPath('userData', process.env.SIFT_DATA);
 if (process.env.SIFT_TEST) {
-  app.commandLine.appendSwitch('host-resolver-rules', 'MAP dataiq-mirror.vercel.app 127.0.0.1:8443, MAP app.ticketmetric.io 127.0.0.1:8443, MAP www.vividseats.com 127.0.0.1:8443, MAP api.anthropic.com 127.0.0.1:8443, MAP app.ticketmaster.com 127.0.0.1:8443, MAP www.eventim.us 127.0.0.1:8443, MAP www.ticketmaster.com 127.0.0.1:8443');
+  app.commandLine.appendSwitch('host-resolver-rules', 'MAP dataiq-mirror.vercel.app 127.0.0.1:8443, MAP app.ticketmetric.io 127.0.0.1:8443, MAP www.vividseats.com 127.0.0.1:8443, MAP api.anthropic.com 127.0.0.1:8443, MAP generativelanguage.googleapis.com 127.0.0.1:8443, MAP app.ticketmaster.com 127.0.0.1:8443, MAP www.eventim.us 127.0.0.1:8443, MAP www.ticketmaster.com 127.0.0.1:8443');
   app.commandLine.appendSwitch('ignore-certificate-errors');
 }
 if (!app.requestSingleInstanceLock()) { app.quit(); }
@@ -150,7 +150,7 @@ function writeCreds(o) {
   savedCache = null;
 }
 let savedCache = null;
-const savedNames = () => { if (!savedCache) { const c = readCreds(); savedCache = { dataiq: (c.dataiq && c.dataiq.u) || '', tm: (c.tm && c.tm.u) || '', anthropic: c.anthropic ? 'API key' : '', tmapi: c.tmapi ? 'API key' : '' }; } return savedCache; };
+const savedNames = () => { if (!savedCache) { const c = readCreds(); savedCache = { dataiq: (c.dataiq && c.dataiq.u) || '', tm: (c.tm && c.tm.u) || '', anthropic: c.anthropic ? 'API key' : '', gemini: c.gemini ? 'API key' : '', tmapi: c.tmapi ? 'API key' : '' }; } return savedCache; };
 
 // Fills in the site's own sign-in form inside the page, the way a person would. Runs in the page, so the password never goes anywhere else.
 async function fillLogin(u, p) {
@@ -499,8 +499,8 @@ async function verifyTick() {
 const aiDay = () => { const t = new Date().toISOString().slice(0, 10); if (S.ai.day !== t) S.ai = { day: t, n: 0, found: 0, searches: 0 }; return S.ai; };
 async function askTick() {
   if (bg.asking || quitting || !S.settings.aiOn || Date.now() < bg.errorUntil) return;
-  const key = (readCreds().anthropic || {}).p;
-  if (!key) { if (!bg.notified) { bg.notified = true; source('AI helper', 'ok', 'Add your Claude API key in Settings to turn it on'); } return; }
+  const creds = readCreds(), gkey = (creds.gemini || {}).p, ckey = (creds.anthropic || {}).p;
+  if (!gkey && !ckey) { if (!bg.notified) { bg.notified = true; source('AI helper', 'ok', 'Add a free Gemini key (or a Claude key) in Settings to turn it on'); } return; }
   const st = aiDay(), lim = S.settings.aiDaily;
   if (lim > 0 && st.n >= lim) { source('AI helper', 'ok', `Paused for today: ${st.n} looked up (limit ${lim}), ${st.found} found`); return; }
   const recent = id => { const d = S.details[id]; return d && d.aiTried && Date.now() - d.aiTried < 36e5 * 24 * 7; };
@@ -510,7 +510,16 @@ async function askTick() {
   const id = e.id, needPrimary = !e.url || e.urlFallback, needVivid = !e.vsId;
   try {
     source('AI helper', 'ok', `Looking up ${e.name}… (${st.n} today, ${st.found} found)`);
-    const r = await AI.lookup(key, e, needPrimary, needVivid, (u, o) => require('electron').net.fetch(u, o));
+    const f = (u, o) => require('electron').net.fetch(u, o);
+    let r, who = gkey ? 'Gemini' : 'Claude';
+    if (gkey) {
+      try { r = await AI.lookup(gkey, e, needPrimary, needVivid, f, 'gemini'); bg.gemWait = 0; }
+      catch (x) {
+        // Gemini's free allowance ran out or it is busy: use Claude for this show if there is a Claude key, else wait.
+        if ((x.status === 429 || x.status === 503) && ckey) { who = 'Claude'; r = await AI.lookup(ckey, e, needPrimary, needVivid, f, 'claude'); }
+        else { if (x.status === 429) bg.gemWait = Math.min(3600e3, (bg.gemWait || 60e3) * 2); throw x; }
+      }
+    } else r = await AI.lookup(ckey, e, needPrimary, needVivid, f, 'claude');
     const cur = S.events.find(x => x.id === id) || e;
     const d = (S.details[id] = S.details[id] || {}); d.aiTried = Date.now(); d.aiNote = r.note || '';
     st.n++; st.searches += r.searches;
@@ -521,12 +530,12 @@ async function askTick() {
       const k = S.known.find(x => x.url === cur.url); if (k) k.how = 'ai';
     }
     if (r.vivid) { S.aiVivid[vkey(cur)] = r.vivid; cur.vsId = r.vivid; cur.vsHow = 'ai'; if (!r.primary) st.found++; }
-    log('ai lookup', cur.name, '|', cur.day, '|', r.primary ? r.primary.url : '-', '|', r.vivid || '-', '|', r.note, '|', r.searches, 'searches');
+    log('ai lookup', who, cur.name, '|', cur.day, '|', r.primary ? r.primary.url : '-', '|', r.vivid || '-', '|', r.note, '|', r.searches, 'searches');
     save(); pushBg();
   } catch (x) {
     log('ai error', x.status || '', x.message);
     if (x.status === 401) { bg.errorUntil = Date.now() + 36e5; source('AI helper', 'bad', 'The API key was rejected. Check it in Settings.'); }
-    else if (x.status === 429 || x.status === 529) { bg.errorUntil = Date.now() + Math.max(60e3, (x.retryAfter || 0) * 1e3); source('AI helper', 'ok', 'Busy, waiting a minute…'); }
+    else if (x.status === 429 || x.status === 529 || x.status === 503) { const w = Math.max(bg.gemWait || 60e3, (x.retryAfter || 0) * 1e3); bg.errorUntil = Date.now() + w; source('AI helper', 'ok', w > 120e3 ? `Free allowance used up, trying again in ${Math.round(w / 60e3)} minutes` : 'Busy, waiting a minute…'); }
     else { bg.errorUntil = Date.now() + 5 * 60e3; source('AI helper', 'bad', x.message.slice(0, 140)); }
   } finally { bg.asking = false; }
 }
@@ -653,6 +662,13 @@ const actions = {
     try { const c = readCreds(); c.anthropic = { u: 'API key', p: key }; writeCreds(c); } catch (e) { return e.message; }
     savedCache = null; bg.notified = false; bg.errorUntil = 0; push(); return 'ok';
   },
+  saveGeminiKey: key => {
+    key = String(key || '').trim();
+    if (!/^AIza[A-Za-z0-9_-]{30,60}$/.test(key)) return 'That does not look like a Gemini API key. It starts with AIza.';
+    try { const c = readCreds(); c.gemini = { u: 'API key', p: key }; writeCreds(c); } catch (e) { return e.message; }
+    savedCache = null; bg.notified = false; bg.errorUntil = 0; bg.gemWait = 0; push(); return 'ok';
+  },
+  forgetGeminiKey: () => { try { const c = readCreds(); delete c.gemini; writeCreds(c); } catch { /* nothing saved */ } savedCache = null; push(); },
   saveTmKey: key => {
     key = String(key || '').trim();
     if (!/^[A-Za-z0-9]{24,40}$/.test(key)) return 'That does not look like a Ticketmaster API key (the Consumer Key, about 32 letters and numbers).';

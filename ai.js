@@ -5,6 +5,9 @@
 
 const URL_API = process.env.SIFT_AI_URL || 'https://api.anthropic.com/v1/messages';
 const MODELS = ['claude-haiku-5-5', 'claude-sonnet-5-5'];
+// Gemini's free tier allows Google Search on the 2.5 models only (about 500 searches a day, shared between the two).
+const GEMINI_URL = process.env.SIFT_GEMINI_URL || 'https://generativelanguage.googleapis.com/v1beta/models';
+const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
 const RESALE = /stubhub|seatgeek|vividseats|tickpick|gametime|viagogo|ticketnetwork|ticketsmarter|ticketliquidator|flashseats|razorgator|ticketcity|tickets-center|ticketsearch|ticketsnow|hellotickets|catchmovement|concertfix|gotickets|cashortrade|eventticketscenter|ticketclub|ticketsonsale|goldstar|fanxchange|ticketmaster\.com\/.*resale|google\.|bing\.|facebook\.|instagram\.|youtube\.|wikipedia\.|songkick|bandsintown|jambase|ticketsales|americanarenas/i;
 
 const SYSTEM = 'You find the official first-sale (primary) ticket page for a live event, and the Vivid Seats page for it. ' +
@@ -46,19 +49,39 @@ async function ask(key, model, e, needPrimary, needVivid, fetchFn) {
   const text = await r.text();
   let j = null; try { j = JSON.parse(text); } catch { /* not json */ }
   if (!r.ok) {
-    const msg = (j && j.error && j.error.message) || text.slice(0, 160);
-    const err = new Error(r.status === 401 ? 'The API key was rejected.' : msg); err.status = r.status; err.retryAfter = Number(r.headers.get('retry-after')) || 0; throw err;
+    throw httpError(r, j, text, 'Claude');
   }
   const out = ((j && j.content) || []).filter(b => b.type === 'text').map(b => b.text).join('\n');
   const searches = (j && j.usage && j.usage.server_tool_use && j.usage.server_tool_use.web_search_requests) || 0;
   return { answer: parseAnswer(out), searches };
 }
 
+function httpError(r, j, text, what) {
+  const msg = (j && j.error && j.error.message) || text.slice(0, 160);
+  const err = new Error(r.status === 401 || r.status === 403 ? 'The ' + what + ' API key was rejected.' : msg); err.status = r.status; err.retryAfter = Number(r.headers.get('retry-after')) || 0; return err;
+}
+
+async function askGemini(key, model, e, needPrimary, needVivid, fetchFn) {
+  const r = await fetchFn(`${GEMINI_URL}/${model}:generateContent`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+    body: JSON.stringify({ systemInstruction: { parts: [{ text: SYSTEM }] }, contents: [{ role: 'user', parts: [{ text: prompt(e, needPrimary, needVivid) }] }], tools: [{ google_search: {} }], generationConfig: { maxOutputTokens: 1500, temperature: 0 } })
+  });
+  const text = await r.text();
+  let j = null; try { j = JSON.parse(text); } catch { /* not json */ }
+  if (!r.ok) { const err = httpError(r, j, text, 'Gemini'); if (r.status === 400 && /API key/i.test(err.message)) err.status = 401; throw err; }
+  const c = j && j.candidates && j.candidates[0];
+  const out = ((c && c.content && c.content.parts) || []).map(p => p.text || '').join('\n');
+  const searches = (c && c.groundingMetadata && c.groundingMetadata.webSearchQueries || []).length;
+  return { answer: parseAnswer(out), searches };
+}
+
 // Returns { primary: {url, site} | null, vivid: id | null, searches, note }.
-async function lookup(key, e, needPrimary, needVivid, fetchFn) {
+async function lookup(key, e, needPrimary, needVivid, fetchFn, provider) {
   let res = null, lastErr = null;
-  for (const model of MODELS) {
-    try { res = await ask(key, model, e, needPrimary, needVivid, fetchFn); lastErr = null; break; }
+  const gem = provider === 'gemini';
+  for (const model of gem ? GEMINI_MODELS : MODELS) {
+    try { res = await (gem ? askGemini : ask)(key, model, e, needPrimary, needVivid, fetchFn); lastErr = null; break; }
     catch (x) { lastErr = x; if (!(x.status === 400 || x.status === 404)) break; /* this model may not support search: try the next */ }
   }
   if (lastErr) throw lastErr;
