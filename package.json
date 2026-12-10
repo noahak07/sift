@@ -1,7 +1,7 @@
 {
   "name": "sift",
   "productName": "Sift",
-  "version": "1.0.23",
+  "version": "1.0.24",
   "description": "Finds shows worth buying that resellers are likely missing.",
   "main": "boot.js",
   "license": "UNLICENSED"

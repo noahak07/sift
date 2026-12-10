@@ -281,7 +281,7 @@ function pickList(S, f) {
   const set = S.settings, from = new Date(Date.now() + set.minDays * 864e5).toISOString().slice(0, 10), q = norm(f.q || '');
   const list = S.events.filter(e => !isParking(e.name) && e.day >= from && !S.hiddenShows[e.id] && !S.hiddenArtists[artistKey(e.name)] && e.s7 >= set.min7 &&
    
-    (!(f.gmin > 0) || (e.getin != null && e.getin >= f.gmin)) && (!(f.gmax > 0) || (e.getin != null && e.getin <= f.gmax)) &&
+    (!(f.gmin > 0) || (e.getin != null && e.getin >= f.gmin)) && (!(f.smin > 0) || (e[f.sdays || 's7'] || 0) >= f.smin) &&
     (!f.site || f.site === 'All' || catOf(e) === f.site) && (!q || norm(e.name + ' ' + e.venue + ' ' + e.city).includes(q)));
   const k = f.sort || 'score';
   if (k === 'getin') return list.sort((a, b) => (a.getin ?? 1e9) - (b.getin ?? 1e9));

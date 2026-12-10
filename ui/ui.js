@@ -25,7 +25,7 @@ let lastScroll = 0, softTimer = null;
 // Updates that arrive from the background wait until the list has stopped scrolling.
 function softRender() { if (Date.now() - lastScroll < 900) { clearTimeout(softTimer); softTimer = setTimeout(softRender, 950); return; } render(); }
 function setHtml(el, html) { if (el.__h !== html) { el.innerHTML = html; el.__h = html; } }
-const ui = { salesOpen: {}, salesF: {}, tab: 'picks', open: null, limit: 40, site: 'All', q: '', sort: 'score', gmin: 0, gmax: 0, settings: false };
+const ui = { salesOpen: {}, salesF: {}, tab: 'picks', open: null, limit: 40, site: 'All', q: '', sort: 'score', gmin: 0, smin: 0, sdays: 's7', settings: false };
 
 /* ---------- small helpers ---------- */
 const fmtDay = d => { const x = new Date(d + 'T12:00:00'); return isNaN(x) ? d : x.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }); };
@@ -264,7 +264,7 @@ function settingsHtml() {
 
 /* ---------- drawing everything ---------- */
 function visibleList() {
-  return cached('list', [ver, ui.tab, ui.site, ui.q, ui.sort, ui.gmin, ui.gmax], () => ui.tab === 'picks' ? L.pickList(S, { site: ui.site, q: ui.q, sort: ui.sort, gmin: ui.gmin, gmax: ui.gmax }) : S.events.filter(e => S.watch[e.id]));
+  return cached('list', [ver, ui.tab, ui.site, ui.q, ui.sort, ui.gmin, ui.smin, ui.sdays], () => ui.tab === 'picks' ? L.pickList(S, { site: ui.site, q: ui.q, sort: ui.sort, gmin: ui.gmin, smin: ui.smin, sdays: ui.sdays }) : S.events.filter(e => S.watch[e.id]));
 }
 
 function render() {
@@ -289,7 +289,7 @@ function render() {
   // tabs and filters
   document.querySelectorAll('#tabs [data-tab]').forEach(t => t.classList.toggle('on', t.dataset.tab === ui.tab));
   $('#filters').hidden = ui.tab === 'saved';
-  $('#getinbox').hidden = ui.tab !== 'picks';
+  $('#getinbox').hidden = ui.tab !== 'picks'; $('#soldbox').hidden = ui.tab !== 'picks';
   $('#tally').hidden = ui.tab !== 'picks';
   if (ui.tab === 'picks') { const t = cached('tally', [ver], () => L.pickStats(S)); const o = [[t.slow, `sold under ${set.min7} in 7 days`], [t.soon, `less than ${set.minDays} days away`], [t.parking, 'parking passes'], [t.hidden, 'hidden by you'],].filter(x => x[0]);
     setHtml($('#tally'), `DataIQ has ${num(t.total)} shows. ${num(t.shown)} match your settings. Left out: ${o.map(x => num(x[0]) + ' ' + x[1]).join(', ') || 'none'}.`); }
@@ -297,8 +297,8 @@ function render() {
   if (!sorts.some(x => x[0] === ui.sort)) ui.sort = sorts[0][0];
   setHtml($('#sort'), sorts.map(([v, t]) => `<option value="${v}" ${ui.sort === v ? 'selected' : ''}>${t}</option>`).join(''));
   // sites
-  const base = ui.tab === 'all' ? allList() : ui.tab === 'soon' ? S.upcoming : cached('base', [ver, ui.q, ui.gmin, ui.gmax], () => L.pickList(S, { site: 'All', q: ui.q, gmin: ui.gmin, gmax: ui.gmax }));
-  const count = cached('count', [ver, ui.tab, ui.q, ui.gmin, ui.gmax], () => { const c = {}; for (const e of base) { const k = ui.tab === 'soon' ? e.site : L.catOf(e); c[k] = (c[k] || 0) + 1; } return c; });
+  const base = ui.tab === 'all' ? allList() : ui.tab === 'soon' ? S.upcoming : cached('base', [ver, ui.q, ui.gmin, ui.smin, ui.sdays], () => L.pickList(S, { site: 'All', q: ui.q, gmin: ui.gmin, smin: ui.smin, sdays: ui.sdays }));
+  const count = cached('count', [ver, ui.tab, ui.q, ui.gmin, ui.smin, ui.sdays], () => { const c = {}; for (const e of base) { const k = ui.tab === 'soon' ? e.site : L.catOf(e); c[k] = (c[k] || 0) + 1; } return c; });
   setHtml($('#sites'), ['All', ...L.SITES].filter(s => s === 'All' || count[s] || ui.site === s).map(s => `<button data-site="${s}" class="${ui.site === s ? 'on' : ''}">${s}<small>${s === 'All' ? num(base.length) : num(count[s] || 0)}</small></button>`).join(''));
   // list
   const main = $('#list'), keep = main.scrollTop;
@@ -411,8 +411,8 @@ document.addEventListener('change', e => {
   if (t.id === 'sort') { ui.sort = t.value; render(); }
 });
 let qTimer = null;
-const gin = () => { ui.gmin = Math.max(0, Number($('#gmin').value) || 0); ui.gmax = Math.max(0, Number($('#gmax').value) || 0); ui.limit = 40; clearTimeout(qTimer); qTimer = setTimeout(render, 200); };
-$('#gmin').addEventListener('input', gin); $('#gmax').addEventListener('input', gin);
+const gin = () => { ui.gmin = Math.max(0, Number($('#gmin').value) || 0); ui.smin = Math.max(0, Number($('#smin').value) || 0); ui.sdays = $('#sdays').value; ui.limit = 40; clearTimeout(qTimer); qTimer = setTimeout(render, 200); };
+$('#gmin').addEventListener('input', gin); $('#smin').addEventListener('input', gin); $('#sdays').addEventListener('change', gin);
 $('#q').addEventListener('input', e => { ui.q = e.target.value; ui.limit = 40; clearTimeout(qTimer); qTimer = setTimeout(render, 140); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (ui.settings) ui.settings = false; else ui.open = null; render(); } });
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') { ui.settings = false; render(); } });
