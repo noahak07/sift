@@ -513,11 +513,15 @@ async function askTick() {
     const f = (u, o) => require('electron').net.fetch(u, o);
     let r, who = gkey ? 'Gemini' : 'Claude';
     if (gkey) {
-      try { r = await AI.lookup(gkey, e, needPrimary, needVivid, f, 'gemini'); bg.gemWait = 0; }
+      try { r = await AI.lookup(gkey, e, needPrimary, needVivid, f, 'gemini'); bg.gemWait = 0; bg.gem429 = 0; bg.gemOk = true; }
       catch (x) {
         // Gemini's free allowance ran out or it is busy: use Claude for this show if there is a Claude key, else wait.
         if ((x.status === 429 || x.status === 503 || x.status === 404 || x.noSearch) && ckey) { who = 'Claude'; r = await AI.lookup(ckey, e, needPrimary, needVivid, f, 'claude'); }
-        else { if (x.status === 429) bg.gemWait = Math.min(3600e3, (bg.gemWait || 60e3) * 2); throw x; }
+        else {
+          // Google's message for 'no free search on this plan' reads the same as 'too many requests a minute'. Three quota errors in a row, and no success yet this session, means the former.
+          if (x.status === 429) { bg.gemWait = Math.min(3600e3, (bg.gemWait || 60e3) * 2); bg.gem429 = (bg.gem429 || 0) + 1; if (!bg.gemOk && bg.gem429 >= 3) x.noSearch = true; }
+          throw x;
+        }
       }
     } else r = await AI.lookup(ckey, e, needPrimary, needVivid, f, 'claude');
     const cur = S.events.find(x => x.id === id) || e;
@@ -534,7 +538,7 @@ async function askTick() {
     save(); pushBg();
   } catch (x) {
     log('ai error', x.status || '', x.message);
-    if (x.noSearch) { bg.errorUntil = Date.now() + 6 * 36e5; source('AI helper', 'bad', "Google's free Gemini plan has no web search for this key. Add a Claude key, or turn on billing in Google AI Studio."); }
+    if (x.noSearch) { bg.errorUntil = Date.now() + 6 * 36e5; source('AI helper', 'bad', "Google's free Gemini plan has no web search for this key. Turn on billing for it in Google AI Studio (search is then 5,000 a month free), or add a Claude key."); }
     else if (x.status === 404 && /no longer available|not found/i.test(x.message)) { bg.errorUntil = Date.now() + 6 * 36e5; source('AI helper', 'bad', 'Google has switched off the Gemini models Sift tries for this key. Add a Claude key instead.'); }
     else if (x.status === 401) { bg.errorUntil = Date.now() + 36e5; source('AI helper', 'bad', 'The API key was rejected. Check it in Settings.'); }
     else if (x.status === 429 || x.status === 529 || x.status === 503) { const w = Math.max(bg.gemWait || 60e3, (x.retryAfter || 0) * 1e3); bg.errorUntil = Date.now() + w; source('AI helper', 'ok', w > 120e3 ? `Free allowance used up, trying again in ${Math.round(w / 60e3)} minutes` : 'Busy, waiting a minute…'); }
