@@ -101,6 +101,12 @@ async function hidden(which, url) {
   w.webContents.setUserAgent(UA);
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   w.webContents.setAudioMuted(true);
+  // A site's own pop-up message (like "An error occurred while loading the application") must never appear on your screen from a background window.
+  try {
+    const dbg = w.webContents.debugger; dbg.attach('1.3');
+    dbg.on('message', (ev, method) => { if (method === 'Page.javascriptDialogOpening') dbg.sendCommand('Page.handleJavaScriptDialog', { accept: false }).catch(() => {}); });
+    dbg.sendCommand('Page.enable').catch(() => {});
+  } catch { /* fine */ }
   w.webContents.on('console-message', (e, level, message) => {
     const m = typeof e.message === 'string' ? e.message : message;
     if (typeof m === 'string' && m.startsWith('@@')) prog('TicketMetric: ' + m.slice(2));
@@ -121,7 +127,7 @@ async function tmRun(w, url, job) {
 function signIn(which) {
   const cfg = which === 'dataiq'
     ? { url: src.ORIGIN.dataiq + '/', title: 'Sign in to DataIQ' }
-    : which === 'sos' ? { url: SOS + '/login', title: 'Sign in to Shows On Sale' }
+    : which === 'sos' ? { url: SOS + '/login', title: 'Sign in to Shows On Sale (click Terminate connection if it asks)' }
     : { url: src.ORIGIN.tm + '/authentication/login', title: 'Sign in to TicketMetric' };
   const w = new BrowserWindow({ width: 520, height: 760, parent: win || undefined, title: cfg.title, autoHideMenuBar: true, webPreferences: { partition: PART[which], sandbox: true, contextIsolation: true } });
   w.webContents.setUserAgent(UA);
@@ -131,7 +137,18 @@ function signIn(which) {
     if (w.isDestroyed()) return;
     let ok = false;
     if (which === 'dataiq') ok = await src.dataiqSignedIn(ses('dataiq'));
-    else if (which === 'sos') { try { const u = new URL(w.webContents.getURL()); ok = u.origin === SOS && !/\/login/.test(u.pathname); } catch { ok = false; } }
+    else if (which === 'sos') {
+      // Signed in only counts once the site really hands over the list. If it is asking you to
+      // "Terminate connection" (it allows one connection at a time), the window stays open until you click it.
+      try {
+        const u = new URL(w.webContents.getURL());
+        if (u.origin === SOS && !/\/login/.test(u.pathname)) {
+          const st = await w.webContents.executeJavaScript(`fetch('https://neo.showsonsale.com/api/events?q=America%2FNew_York&es=-1&p=all&d=0&y=${new Date().toLocaleDateString('en-CA')}&t=1&da=0&co=US&co=CA&c=0&it=false&uoh=false', { credentials: 'include' }).then(r => r.status).catch(() => 0)`, true);
+          const txt = await w.webContents.executeJavaScript(`document.body ? document.body.innerText.slice(0, 4000) : ''`, true).catch(() => '');
+          ok = st === 200 && !/terminate/i.test(txt);
+        }
+      } catch { ok = false; }
+    }
     else { try { const u = new URL(w.webContents.getURL()); ok = u.origin === src.ORIGIN.tm && !/\/authentication\//.test(u.pathname); } catch { ok = false; } }
     if (ok && !w.isDestroyed()) { account(which, 'ok'); w.close(); if (which === 'sos') setTimeout(() => readSos(), 500); }
   };
@@ -283,6 +300,9 @@ let sosBusy = false;
 async function checkSos() {
   let w = null;
   try {
+    // Never signed in on this PC: don't open the site at all, just wait for the Sign in button.
+    const ck = await ses('sos').cookies.get({ domain: 'showsonsale.com' });
+    if (!ck.length) { account('sos', 'out'); return; }
     w = await hidden('sos', SOS + '/dashboard');
     await sleep(3500);
     const u = new URL(w.webContents.getURL());
