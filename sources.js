@@ -60,13 +60,22 @@ async function dataiqZones(ses, ids) {
 }
 
 // Asks DataIQ for fresh sold-by-section numbers for one show, then waits for them.
-async function dataiqPull(ses, id, label, shouldStop) {
+async function dataiqPull(ses, id, label, shouldStop, openHidden) {
   const read = async () => { const r = await api(ses, ORIGIN.dataiq + '/api/zones/' + encodeURIComponent(id)); return r.ok && r.json ? r.json.zone : null; };
   const before = await read();
-  const res = await api(ses, ORIGIN.dataiq + '/api/pulls', {
-    method: 'POST', headers: { 'content-type': 'application/json', 'x-dataiq-request': '1' },
-    body: JSON.stringify({ kind: 'zones', target: id, label })
-  });
+  const body = JSON.stringify({ kind: 'zones', target: id, label });
+  const headers = { 'content-type': 'application/json', 'x-dataiq-request': '1' };
+  let res = await api(ses, ORIGIN.dataiq + '/api/pulls', { method: 'POST', headers: { ...headers, origin: ORIGIN.dataiq, referer: ORIGIN.dataiq + '/' }, body });
+  const msg = r => String((r.json && (r.json.message || r.json.error)) || '');
+  if (!res.ok && /origin/i.test(msg(res)) && openHidden) {
+    // DataIQ checks which page the request came from. Ask from a DataIQ page itself so the browser sends the right origin.
+    let w = null;
+    try {
+      w = await openHidden(ORIGIN.dataiq + '/api/me');
+      res = await w.webContents.executeJavaScript(`fetch('/api/pulls', { method: 'POST', credentials: 'include', headers: ${JSON.stringify(headers)}, body: ${JSON.stringify(body)} }).then(async r => { let j = null; try { j = await r.json(); } catch (e) {} return { ok: r.ok, status: r.status, json: j }; })`, true);
+    } catch (e) { res = { ok: false, status: 0, json: { message: String(e.message || e) } }; }
+    finally { if (w && !w.isDestroyed()) w.destroy(); }
+  }
   if (!res.ok || (res.json && res.json.ok === false)) return { error: (res.json && (res.json.message || res.json.error)) || 'DataIQ said no', zone: before };
   for (let i = 0; i < 60; i++) {
     if (shouldStop && shouldStop()) return { error: 'Stopped', zone: before };

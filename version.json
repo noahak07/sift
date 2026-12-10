@@ -1,5 +1,5 @@
 {
- "version": "1.0.27",
+ "version": "1.0.28",
  "files": [
   {
    "path": "ai.js",
@@ -19,11 +19,11 @@
   },
   {
    "path": "main.js",
-   "sha256": "565f43bca2392f3ed8e806c4002615d445f23b8ce0353bd761bf96061dcf8bea"
+   "sha256": "98cf1b17b0ec0c91dbec830cb9112d8f344d42d218208cb9b4a673d8b3e24c14"
   },
   {
    "path": "package.json",
-   "sha256": "1403f08b78d75a1f7ef0f0037829c5a97f98c8add1f2dcbb14eb0cf0ee57dc71"
+   "sha256": "f338ad11b13250f68190ade1ddd1b9a4e7f11933306328ad7d67cedefc65fb27"
   },
   {
    "path": "preload.js",
@@ -31,7 +31,7 @@
   },
   {
    "path": "sources.js",
-   "sha256": "8a4d4c87ebae70a28d643ef6334dc9e95db785ca4ffaed20e9c24426605bb0f7"
+   "sha256": "3cf5af4612eb839251fc460cc4b7612537694f51080f44736393a9d3a6a0f2b4"
   },
   {
    "path": "tm.js",
@@ -55,7 +55,7 @@
   },
   {
    "path": "ui/ui.js",
-   "sha256": "a2da440596af75a1a3b657c31ec722aecad8003f702c26da7a92d3a4dc25cf02"
+   "sha256": "3cb3b499da11c93e0c41df22bec7ceac4f1b8e2c4b3c8f3af184d0141c517630"
   }
  ]
 }

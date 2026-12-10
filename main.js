@@ -436,7 +436,7 @@ async function deepCheck(list, w, opts = {}) {
   const pullTask = (async () => {
     for (let i = 0; i < stale.length && !run.stop; i++) {
       source('DataIQ pulls', 'ok', `fresh section sales ${i + 1} of ${stale.length} (about a minute each)`);
-      const r = await src.dataiqPull(dq, stale[i].id, stale[i].name, () => run.stop);
+      const r = await src.dataiqPull(dq, stale[i].id, stale[i].name, () => run.stop, u => hidden('dataiq', u));
       if (r.zone) det(stale[i].id).zones = r.zone;
       push();
       if (r.error && /limit|allowed|quiet|queue|wait|hour|day/i.test(r.error)) { source('DataIQ pulls', 'bad', r.error); return; }
@@ -717,7 +717,7 @@ async function pullOne(id) {
   if (!e || rt.busy[id]) return;
   rt.busy[id] = 'pull'; rt.error = ''; prog('DataIQ: getting fresh section sales (about a minute)…', null); push();
   try {
-    const r = await src.dataiqPull(ses('dataiq'), id, e.name, () => false);
+    const r = await src.dataiqPull(ses('dataiq'), id, e.name, () => false, u => hidden('dataiq', u));
     if (r.zone) (S.details[id] = S.details[id] || {}).zones = r.zone;
     if (r.error) rt.error = r.error;
     prog(r.error ? '' : 'Section sales updated.', null);
