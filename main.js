@@ -664,7 +664,7 @@ const actions = {
   },
   saveGeminiKey: key => {
     key = String(key || '').trim();
-    if (!/^AIza[A-Za-z0-9_-]{30,60}$/.test(key)) return 'That does not look like a Gemini API key. It starts with AIza.';
+    if (!/^(AIza[A-Za-z0-9_-]{30,60}|AQ\.[A-Za-z0-9_.-]{20,160})$/.test(key)) return 'That does not look like a Gemini API key. It starts with AIza or AQ.';
     try { const c = readCreds(); c.gemini = { u: 'API key', p: key }; writeCreds(c); } catch (e) { return e.message; }
     savedCache = null; bg.notified = false; bg.errorUntil = 0; bg.gemWait = 0; push(); return 'ok';
   },
