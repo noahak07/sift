@@ -12,14 +12,14 @@ const VERSION = require('./package.json').version;
 
 if (process.env.SIFT_DATA) app.setPath('userData', process.env.SIFT_DATA);
 if (process.env.SIFT_TEST) {
-  app.commandLine.appendSwitch('host-resolver-rules', 'MAP dataiq-mirror.vercel.app 127.0.0.1:8443, MAP app.ticketmetric.io 127.0.0.1:8443, MAP www.vividseats.com 127.0.0.1:8443, MAP api.anthropic.com 127.0.0.1:8443, MAP generativelanguage.googleapis.com 127.0.0.1:8443, MAP app.ticketmaster.com 127.0.0.1:8443, MAP www.eventim.us 127.0.0.1:8443, MAP www.ticketmaster.com 127.0.0.1:8443');
+  app.commandLine.appendSwitch('host-resolver-rules', 'MAP dataiq-mirror.vercel.app 127.0.0.1:8443, MAP app.ticketmetric.io 127.0.0.1:8443, MAP www.vividseats.com 127.0.0.1:8443, MAP api.anthropic.com 127.0.0.1:8443, MAP app.showsonsale.com 127.0.0.1:8443, MAP neo.showsonsale.com 127.0.0.1:8443, MAP generativelanguage.googleapis.com 127.0.0.1:8443, MAP app.ticketmaster.com 127.0.0.1:8443, MAP www.eventim.us 127.0.0.1:8443, MAP www.ticketmaster.com 127.0.0.1:8443');
   app.commandLine.appendSwitch('ignore-certificate-errors');
 }
 if (!app.requestSingleInstanceLock()) { app.quit(); }
 
 const TM_UPCOMING = src.ORIGIN.tm + '/dashboard/upcoming';
 const TM_SALES = src.ORIGIN.tm + '/dashboard/secondary-top-selling';
-const PART = { dataiq: 'persist:dataiq', tm: 'persist:tm', vivid: 'persist:vivid', verify: 'persist:verify' };
+const PART = { dataiq: 'persist:dataiq', tm: 'persist:tm', vivid: 'persist:vivid', verify: 'persist:verify', sos: 'persist:sos' };
 const DEFAULTS = {
   fee: 3, cushion: 10, minDays: 14, min7: 10, bigName: 5000, hideBig: true, nosport: false,
   aiOn: true, aiDaily: 150, deepCount: 0, salesCount: 0, autoPull: 3, linkCount: 0, allShows: 1, // 0 means every show
@@ -30,7 +30,7 @@ const NUMERIC = ['fee', 'cushion', 'minDays', 'min7', 'bigName', 'deepCount', 's
 const BOOLEAN = ['aiOn', 'hideBig', 'nosport', 'startWithWindows', 'notify'];
 
 let S = { tmOnly: [], urlChecks: {}, aiVivid: {}, ai: { day: '', n: 0, found: 0, searches: 0 }, tmapi: { day: '', n: 0, found: 0 }, settings: { ...DEFAULTS }, events: [], upcoming: [], details: {}, known: [], venueSites: {}, hiddenArtists: {}, hiddenShows: {}, watch: {}, faces: {}, lastScan: null };
-const rt = { active: false, text: '', pct: 0, sources: {}, accounts: { dataiq: 'unknown', tm: 'unknown' }, error: '', busy: {}, tick: 0 };
+const rt = { active: false, text: '', pct: 0, sources: {}, accounts: { dataiq: 'unknown', tm: 'unknown', sos: 'unknown' }, error: '', busy: {}, tick: 0 };
 const run = { stop: false, tmWin: null, wins: [] };
 let win = null, tray = null, quitting = false, artists = new Map();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -49,7 +49,7 @@ function loadState() {
   let o = {};
   try { o = JSON.parse(fs.readFileSync(stateFile(), 'utf8')); } catch { /* first run */ }
   S = { ...S, ...o };
-  S.urlChecks = S.urlChecks || {}; S.aiVivid = S.aiVivid || {}; S.ai = S.ai || { day: '', n: 0, found: 0, searches: 0 }; S.tmapi = S.tmapi || { day: '', n: 0, found: 0 };
+  S.onsale = S.onsale || { date: '', at: 0, rows: [] }; S.urlChecks = S.urlChecks || {}; S.aiVivid = S.aiVivid || {}; S.ai = S.ai || { day: '', n: 0, found: 0, searches: 0 }; S.tmapi = S.tmapi || { day: '', n: 0, found: 0 };
   S.settings = { ...DEFAULTS, ...(o.settings || {}), lists: { ...DEFAULTS.lists, ...((o.settings || {}).lists || {}) } };
   // One-time move from the old small limits to "every show" (0).
   // Drop guessed Ticketmaster pages saved by older versions: ids starting with Z are not real page addresses (they give a 404).
@@ -92,6 +92,7 @@ function source(name, state, note) { rt.sources[name] = { state, note }; if (sta
 function account(which, state) { rt.accounts[which] = state; pushRt(); }
 
 /* ---------- sessions and windows ---------- */
+const SOS = 'https://app.showsonsale.com';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/' + process.versions.chrome + ' Safari/537.36';
 const ses = which => { const s = session.fromPartition(PART[which]); s.setUserAgent(UA); return s; };
 
@@ -120,6 +121,7 @@ async function tmRun(w, url, job) {
 function signIn(which) {
   const cfg = which === 'dataiq'
     ? { url: src.ORIGIN.dataiq + '/', title: 'Sign in to DataIQ' }
+    : which === 'sos' ? { url: SOS + '/login', title: 'Sign in to Shows On Sale' }
     : { url: src.ORIGIN.tm + '/authentication/login', title: 'Sign in to TicketMetric' };
   const w = new BrowserWindow({ width: 520, height: 760, parent: win || undefined, title: cfg.title, autoHideMenuBar: true, webPreferences: { partition: PART[which], sandbox: true, contextIsolation: true } });
   w.webContents.setUserAgent(UA);
@@ -129,8 +131,9 @@ function signIn(which) {
     if (w.isDestroyed()) return;
     let ok = false;
     if (which === 'dataiq') ok = await src.dataiqSignedIn(ses('dataiq'));
+    else if (which === 'sos') { try { const u = new URL(w.webContents.getURL()); ok = u.origin === SOS && !/\/login/.test(u.pathname); } catch { ok = false; } }
     else { try { const u = new URL(w.webContents.getURL()); ok = u.origin === src.ORIGIN.tm && !/\/authentication\//.test(u.pathname); } catch { ok = false; } }
-    if (ok && !w.isDestroyed()) { account(which, 'ok'); w.close(); }
+    if (ok && !w.isDestroyed()) { account(which, 'ok'); w.close(); if (which === 'sos') setTimeout(() => readSos(), 500); }
   };
   const timer = setInterval(check, 2000);
   w.on('closed', () => { clearInterval(timer); if (rt.accounts[which] !== 'ok') push(); });
@@ -268,6 +271,69 @@ function retag() {
     const a = artists.get(L.artistKey(u.name));
     Object.assign(u, L.scoreUpcoming(u, a), { big: !!a && a.total >= S.settings.bigName });
   }
+  // Today's public on-sales from Shows On Sale, scored by how the artist has resold and how big the venue is.
+  for (const u of (S.onsale && S.onsale.rows) || []) {
+    const a = artists.get(L.artistKey(u.artist || u.name)) || artists.get(L.artistKey(u.name));
+    Object.assign(u, L.scoreUpcoming(u, a), { big: !!a && a.total >= S.settings.bigName });
+  }
+}
+
+/* ---------- reading Shows On Sale (today's public on-sales, US and Canada) ---------- */
+let sosBusy = false;
+async function checkSos() {
+  let w = null;
+  try {
+    w = await hidden('sos', SOS + '/dashboard');
+    await sleep(3500);
+    const u = new URL(w.webContents.getURL());
+    account('sos', u.origin === SOS && !/\/login/.test(u.pathname) ? 'ok' : 'out');
+  } catch (e) { log('sos check', e.message); }
+  finally { if (w && !w.isDestroyed()) w.destroy(); }
+}
+const sosNum = s => { const n = Number(String(s || '').replace(/[^0-9]/g, '')); return n > 0 && n < 400000 ? n : 0; };
+async function readSos(manual) {
+  if (sosBusy || quitting) return false;
+  sosBusy = true; let w = null;
+  try {
+    source('Shows On Sale', 'ok', "Reading today's on-sales…");
+    w = await hidden('sos', SOS + '/dashboard');
+    await sleep(3000);
+    const here = new URL(w.webContents.getURL());
+    if (here.origin !== SOS || /\/login/.test(here.pathname)) { account('sos', 'out'); source('Shows On Sale', 'bad', 'Sign in needed'); return false; }
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/New_York';
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: tz });
+    const api = `https://neo.showsonsale.com/api/events?q=${encodeURIComponent(tz)}&es=-1&p=all&d=0&y=${today}&t=1&da=0&co=US&co=CA&c=0&it=false&uoh=false`;
+    const r = await w.webContents.executeJavaScript(`(async () => {
+      const r = await fetch(${JSON.stringify(api)}, { credentials: 'include' });
+      if (!r.ok) return { error: r.status };
+      const j = await r.json();
+      return { rows: (j.events || []).map(x => ({ id: x.primaryEventId, name: x.name, artist: x.artistGroupName, venue: x.venue, cap: x.venueCapacity, city: x.city, state: x.state, country: x.country, vd: x.venueDate, pub: x.publicSaleDateTime, hi: x.highPrice, cur: x.currencySymbol, url: x.eventUrl, tm: !!(x.isTicketmaster || x.isLiveNation) })) };
+    })()`, true);
+    if (!r || r.error) {
+      if (r && (r.error === 401 || r.error === 403)) { account('sos', 'out'); source('Shows On Sale', 'bad', 'Sign in needed'); }
+      else source('Shows On Sale', 'bad', 'Could not read the list' + (r && r.error ? ' (' + r.error + ')' : ''));
+      return false;
+    }
+    const rows = [];
+    for (const x of r.rows) {
+      if (!x.pub || /^0001/.test(x.pub) || !x.vd || (x.country !== 'United States' && x.country !== 'Canada')) continue;
+      const t = new Date(x.pub); if (isNaN(t)) continue;
+      const sale = t.toLocaleDateString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric' }) + ' ' + t.toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+      let url = ''; try { const u = new URL(String(x.url || '')); if (u.protocol === 'https:') url = u.href; } catch { /* no link */ }
+      rows.push({ id: 'sos|' + x.id, name: String(x.name || '').slice(0, 200), artist: String(x.artist || '').slice(0, 120), venue: String(x.venue || '').slice(0, 160), city: [x.city, x.state].filter(Boolean).join(', '), day: String(x.vd).slice(0, 10), sale, cap: sosNum(x.cap), maxPrice: x.cur === '$' && x.hi > 0 ? x.hi : null, site: x.tm ? 'Ticketmaster' : 'Other', market: '', url });
+    }
+    S.onsale = { date: today, at: Date.now(), rows };
+    account('sos', 'ok');
+    source('Shows On Sale', 'ok', `${rows.length} US and Canada public on-sales today`);
+    retag(); save(); push();
+    return true;
+  } catch (e) { log('sos read', e.message); source('Shows On Sale', 'bad', String(e.message).slice(0, 120)); return false; }
+  finally { sosBusy = false; if (w && !w.isDestroyed()) w.destroy(); }
+}
+function onsaleTick() {
+  if (rt.accounts.sos !== 'ok' || sosBusy || quitting) return;
+  const today = new Date().toLocaleDateString('en-CA');
+  if (!S.onsale || S.onsale.date !== today || Date.now() - S.onsale.at > 30 * 60e3) readSos();
 }
 
 async function readTicketmetric(w) {
@@ -700,6 +766,7 @@ const actions = {
   pull: id => pullOne(String(id)),
   // With a remembered login the button signs in by itself, and only opens the site's own page if that does not work.
   signin: async which => {
+    if (which === 'sos') return signIn('sos'); // it has a CAPTCHA, so you sign in yourself and Sift keeps the session
     if (which !== 'dataiq' && which !== 'tm') return;
     if (savedNames()[which]) { prog('Signing in to ' + (which === 'tm' ? 'TicketMetric' : 'DataIQ') + '…', null); const ok = await autoSignIn(which); prog('', null); if (ok) return; }
     signIn(which);
@@ -712,8 +779,9 @@ const actions = {
     push(); return 'ok';
   },
   forgetLogin: which => { try { const c = readCreds(); delete c[which]; writeCreds(c); } catch { /* nothing saved */ } push(); },
+  refreshOnsale: () => { readSos(true); },
   signout: async which => {
-    if (which !== 'dataiq' && which !== 'tm') return;
+    if (which !== 'dataiq' && which !== 'tm' && which !== 'sos') return;
     await ses(which).clearStorageData(); account(which, 'out');
   },
   watch: id => { id = String(id); S.watch[id] ? delete S.watch[id] : S.watch[id] = true; save(); push(); },
@@ -776,15 +844,17 @@ app.whenReady().then(async () => {
   loadState();
   for (const k of Object.keys(PART)) ses(k);
   if (process.env.SIFT_TEST_COOKIES) {
-    for (const [which, name] of [['dataiq', 'sess'], ['tm', 'tm']]) {
-      const origin = which === 'dataiq' ? src.ORIGIN.dataiq : src.ORIGIN.tm;
-      await ses(which).cookies.set({ url: origin, name, value: '1', expirationDate: Date.now() / 1000 + 3600 });
+    for (const [which, name] of [['dataiq', 'sess'], ['tm', 'tm'], ['sos', 'sos']]) {
+      const origin = which === 'dataiq' ? src.ORIGIN.dataiq : which === 'sos' ? SOS : src.ORIGIN.tm;
+      await ses(which).cookies.set({ url: origin, name, value: '1', ...(which === 'sos' ? { domain: '.showsonsale.com' } : {}), expirationDate: Date.now() / 1000 + 3600 });
     }
   }
   createWindow();
   try { tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'icon.png')).resize({ width: 16, height: 16 })); tray.setToolTip('Sift'); tray.on('click', showWindow); tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Open Sift', click: showWindow }, { label: 'Scan now', click: () => scan(true) }, { type: 'separator' }, { label: 'Quit', click: () => { quitting = true; app.quit(); } }])); } catch { /* no tray here */ }
   src.dataiqSignedIn(ses('dataiq')).then(async ok => { if (!ok && await autoSignIn('dataiq')) return; account('dataiq', ok ? 'ok' : 'out'); });
   checkTm();
+  checkSos();
+  setInterval(onsaleTick, 60e3); setTimeout(onsaleTick, 9000);
   if (!process.env.SIFT_NO_UPDATE) { setTimeout(checkUpdate, 4000); setInterval(checkUpdate, 6 * 36e5); }
   setInterval(() => {
     if (rt.update && !rt.active) restartForUpdate();
