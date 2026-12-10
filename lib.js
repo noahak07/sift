@@ -280,7 +280,7 @@ function summarizeSales(sales) {
 function pickList(S, f) {
   const set = S.settings, from = new Date(Date.now() + set.minDays * 864e5).toISOString().slice(0, 10), q = norm(f.q || '');
   const list = S.events.filter(e => !isParking(e.name) && e.day >= from && !S.hiddenShows[e.id] && !S.hiddenArtists[artistKey(e.name)] && e.s7 >= set.min7 &&
-    (!set.hideBig || e.radar !== 'Big name') && (!set.nosport || !isSports(e.name)) &&
+   
     (!(f.gmin > 0) || (e.getin != null && e.getin >= f.gmin)) && (!(f.gmax > 0) || (e.getin != null && e.getin <= f.gmax)) &&
     (!f.site || f.site === 'All' || catOf(e) === f.site) && (!q || norm(e.name + ' ' + e.venue + ' ' + e.city).includes(q)));
   const k = f.sort || 'score';
@@ -297,8 +297,6 @@ function pickStats(S) {
     else if (S.hiddenShows[e.id] || S.hiddenArtists[artistKey(e.name)]) r.hidden++;
     else if (e.day < from) r.soon++;
     else if (!(e.s7 >= set.min7)) r.slow++;
-    else if (set.hideBig && e.radar === 'Big name') r.big++;
-    else if (set.nosport && isSports(e.name)) r.sports++;
     else r.shown++;
   }
   return r;

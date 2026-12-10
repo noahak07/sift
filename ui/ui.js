@@ -165,8 +165,8 @@ function allRows(list) {
 
 function soonList() {
   const set = S.settings, q = L.norm(ui.q);
-  return S.upcoming.filter(u => !L.isParking(u.name) && !S.hiddenArtists[L.artistKey(u.name)] && !S.hiddenShows[upId(u)] && (!set.hideBig || !u.big) &&
-    (ui.site === 'All' || u.site === ui.site) && (!set.nosport || !L.isSports(u.name)) && (!q || L.norm(u.name + ' ' + u.venue + ' ' + u.city).includes(q)) && saleTime(u.sale) > Date.now() - 864e5)
+  return S.upcoming.filter(u => !L.isParking(u.name) && !S.hiddenArtists[L.artistKey(u.name)] && !S.hiddenShows[upId(u)] &&
+    (ui.site === 'All' || u.site === ui.site) && (!q || L.norm(u.name + ' ' + u.venue + ' ' + u.city).includes(q)) && saleTime(u.sale) > Date.now() - 864e5)
     .sort((a, b) => ui.sort === 'score' ? (b.score ?? -1) - (a.score ?? -1) : saleTime(a.sale) - saleTime(b.sale));
 }
 function soonGroups(list) {
@@ -250,7 +250,7 @@ function settingsHtml() {
     <h3>Your numbers</h3>
     ${num_('cushion', 'Safety cushion %', 'Room for prices to slip')}
     <h3>What counts as a pick</h3>
-    ${num_('min7', 'At least this many sold in 7 days')}${num_('minDays', 'Show is at least this many days away')}${num_('bigName', 'Call an act a big name after this many resales', 'Big names are hidden by default')}
+    ${num_('min7', 'At least this many sold in 7 days')}${num_('minDays', 'Show is at least this many days away')}${num_('bigName', 'Call an act a big name after this many resales', 'Only used for the Big name tag')}
     <h3>How much each scan checks closely</h3>
     ${num_('deepCount', 'Shows checked on Vivid', '0 = every show')}${num_('salesCount', 'Shows with individual sales from TicketMetric', '0 = every show')}${num_('linkCount', 'Shows to find ticket pages for', '0 = every show. Looks up the AXS, Dice and other buy links')}${num_('autoPull', 'Fresh DataIQ section pulls', 'About a minute each and uses your DataIQ allowance. 0 = every show')}
     <h3>Which ticket sites to identify</h3>
@@ -290,11 +290,9 @@ function render() {
   document.querySelectorAll('#tabs [data-tab]').forEach(t => t.classList.toggle('on', t.dataset.tab === ui.tab));
   $('#filters').hidden = ui.tab === 'saved';
   $('#getinbox').hidden = ui.tab !== 'picks';
-  $('#hideBig').closest('label').hidden = ui.tab === 'all'; $('#nosport').closest('label').hidden = ui.tab === 'all';
   $('#tally').hidden = ui.tab !== 'picks';
-  if (ui.tab === 'picks') { const t = cached('tally', [ver], () => L.pickStats(S)); const o = [[t.slow, `sold under ${set.min7} in 7 days`], [t.soon, `less than ${set.minDays} days away`], [t.big, 'big names'], [t.parking, 'parking passes'], [t.hidden, 'hidden by you'], [t.sports, 'sports']].filter(x => x[0]);
+  if (ui.tab === 'picks') { const t = cached('tally', [ver], () => L.pickStats(S)); const o = [[t.slow, `sold under ${set.min7} in 7 days`], [t.soon, `less than ${set.minDays} days away`], [t.parking, 'parking passes'], [t.hidden, 'hidden by you'],].filter(x => x[0]);
     setHtml($('#tally'), `DataIQ has ${num(t.total)} shows. ${num(t.shown)} match your settings. Left out: ${o.map(x => num(x[0]) + ' ' + x[1]).join(', ') || 'none'}.`); }
-  $('#hideBig').checked = set.hideBig; $('#nosport').checked = set.nosport;
   const sorts = ui.tab === 'all' ? [['day', 'Show date'], ['s7', 'Sold in 7 days'], ['total', 'Total sold'], ['getin', 'Get-in, lowest first'], ['name', 'Name A to Z']] : ui.tab === 'soon' ? [['day', 'Soonest on sale'], ['score', 'Best first']] : [['score', 'Best first'], ['s7', 'Sold in 7 days'], ['s0', 'Sold today'], ['atp', 'Average sold price'], ['getin', 'Get-in, lowest first'], ['day', 'Show date']];
   if (!sorts.some(x => x[0] === ui.sort)) ui.sort = sorts[0][0];
   setHtml($('#sort'), sorts.map(([v, t]) => `<option value="${v}" ${ui.sort === v ? 'selected' : ''}>${t}</option>`).join(''));
@@ -410,7 +408,6 @@ document.addEventListener('change', e => {
   if (t.dataset.set) { const v = t.type === 'checkbox' ? t.checked : t.value; S.settings[t.dataset.set] = t.type === 'checkbox' ? v : Math.max(0, Number(v) || 0); ver++; render(); return call('setSetting', t.dataset.set, v); }
   if (t.dataset.list) { S.settings.lists[t.dataset.list] = t.checked; ver++; render(); return call('setList', t.dataset.list, t.checked); }
   if (t.hasAttribute('data-sf') && t.tagName === 'SELECT') { const id = t.closest('[data-id]').dataset.id; ui.salesF[id] = { ...(ui.salesF[id] || {}), [t.dataset.sf]: t.value }; return render(); }
-  if (t.id === 'hideBig' || t.id === 'nosport') { S.settings[t.id] = t.checked; ver++; render(); return call('setSetting', t.id, t.checked); }
   if (t.id === 'sort') { ui.sort = t.value; render(); }
 });
 let qTimer = null;
