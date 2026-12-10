@@ -61,8 +61,10 @@ function loadState() {
   if (!(o.settings || {}).allShows) { S.settings.deepCount = 0; S.settings.salesCount = 0; S.settings.linkCount = 0; S.settings.allShows = 1; }
 }
 let saveTimer = null;
-function save() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 500); }
+// Saving writes the whole list, so it is batched: a save is requested often by the background helpers but done at most every 20 seconds.
+function save() { if (!saveTimer) saveTimer = setTimeout(saveNow, 20000); }
 function saveNow() {
+  clearTimeout(saveTimer); saveTimer = null;
   try { const f = stateFile(), t = f + '.tmp'; fs.writeFileSync(t, JSON.stringify(S)); fs.renameSync(t, f); } catch (e) { log('save failed', e.message); }
 }
 
@@ -291,7 +293,9 @@ async function readTicketmetric(w) {
 }
 
 /* ---------- looking closely at a few shows ---------- */
-const picks = () => L.pickList(S, { site: 'All', q: '' });
+// The list of shows is rebuilt at most every 10 seconds for the background helpers (building it for 30,000 shows is not free).
+let picksMemo = { t: 0, ev: null, list: [] };
+const picks = () => { if (picksMemo.ev !== S.events || Date.now() - picksMemo.t > 10000) picksMemo = { t: Date.now(), ev: S.events, list: L.pickList(S, { site: 'All', q: '' }) }; return picksMemo.list; };
 
 // A Ticketmaster link for a show believed to sell on AXS, Dice and so on is probably the resale page, so it is not used.
 const okLink = (e, got) => L.siteName(got.market) !== 'Ticketmaster' || !e.site || e.site === 'Ticketmaster' || e.site === 'Unknown' || e.siteHow === 'confirmed';
@@ -447,9 +451,11 @@ function titleVerdict(title, e) {
   if (/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}, \d{4}/i.test(title) && !title.includes(dateText)) return false;
   return L.overlap(e.name, t) >= 0.5;
 }
+let verifyLight = false;
 async function pageTitle(url) {
   let w = null;
   try {
+    if (!verifyLight) { verifyLight = true; ses('verify').webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (d, cb) => cb({ cancel: ['image', 'media', 'font', 'stylesheet'].includes(d.resourceType) })); }
     w = await hidden('verify');
     const loaded = new Promise(res => { w.webContents.once('did-finish-load', res); w.webContents.once('did-fail-load', res); setTimeout(res, 15000); });
     w.loadURL(url).catch(() => {});
@@ -514,7 +520,7 @@ async function askTick() {
     else { bg.errorUntil = Date.now() + 5 * 60e3; source('AI helper', 'bad', x.message.slice(0, 140)); }
   } finally { bg.asking = false; }
 }
-setInterval(verifyTick, 2500);
+setInterval(verifyTick, 5000);
 // Ticketmaster's free API: exact pages for Ticketmaster shows, and a check that DataIQ's Ticketmaster ids point at the right show.
 const tmDay = () => { const t = new Date().toISOString().slice(0, 10); if (S.tmapi.day !== t) S.tmapi = { day: t, n: 0, found: 0 }; return S.tmapi; };
 let tmBusy = false, tmPause = 0, tmNote = false;
