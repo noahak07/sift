@@ -317,8 +317,8 @@ function searchUrl(e) {
   }
 }
 
-// The group a show is filed under. Until a real ticket page is found (or TicketMetric names the site), it sits in Other; once found it moves to its own group.
-const catOf = e => ((e.url && !e.urlFallback) || e.siteHow === 'confirmed' || e.siteHow === 'ai') && e.site && e.site !== 'Unknown' ? e.site : 'Other';
+// The group a show is filed under. Until a real ticket page has been found it sits in Other; once found it moves to its own group.
+const catOf = e => e.url && !e.urlFallback && e.site && e.site !== 'Unknown' ? e.site : 'Other';
 const api = { catOf, siteFromUrl, pickStats, searchUrl, pickList, SITES, SEED_AXS, norm, artistKey, overlap, isParking, isSports, dayOf, siteName, sameEvent, venueKey, tagSites, artistStats, scoreEvent, scoreUpcoming, analyzeSections, secKey, payUpTo, summarizeSales, median, zoneRank };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Lib = api;
 })(typeof self !== 'undefined' ? self : this);
