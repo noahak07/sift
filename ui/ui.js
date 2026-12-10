@@ -23,7 +23,7 @@ let lastScroll = 0, softTimer = null;
 // Updates that arrive from the background wait until the list has stopped scrolling.
 function softRender() { if (Date.now() - lastScroll < 900) { clearTimeout(softTimer); softTimer = setTimeout(softRender, 950); return; } render(); }
 function setHtml(el, html) { if (el.__h !== html) { el.innerHTML = html; el.__h = html; } }
-const ui = { salesOpen: {}, salesSec: {}, tab: 'picks', open: null, limit: 40, site: 'All', q: '', sort: 'score', gmin: 0, gmax: 0, settings: false };
+const ui = { salesOpen: {}, salesF: {}, tab: 'picks', open: null, limit: 40, site: 'All', q: '', sort: 'score', gmin: 0, gmax: 0, settings: false };
 
 /* ---------- small helpers ---------- */
 const fmtDay = d => { const x = new Date(d + 'T12:00:00'); return isNaN(x) ? d : x.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }); };
@@ -112,6 +112,7 @@ function pickCard(e) {
       ${warn.length ? `<div class="watchout">Careful: ${esc(warn.join(' · '))}</div>` : ''}
       <div class="inline">${detailBody(e)}</div>
     </div>
+    ${salesPanel(e)}
     <div class="side">
       ${pays.length ? `<div class="pay"><small>Pay up to</small>${pays.map(r => `<b>${usd(r.pay.max)}</b> <small style="display:inline">${esc(r.z.name)}</small>`).join('<br>')}</div>` : '<div class="pay"><small>Open for exact prices</small></div>'}
       <div class="btns">${siteButtons(e)}</div>
@@ -138,6 +139,28 @@ function soonCard(u) {
 }
 const upId = u => `up|${u.day}|${L.norm(u.venue)}|${L.artistKey(u.name)}`;
 
+// Every show from both sources in one list: DataIQ's numbers and TicketMetric's links and on-sale dates, matched up.
+const keyOf = x => x.day + '|' + L.norm(x.venue) + '|' + L.artistKey(x.name);
+function allList() {
+  return cached('all', [ver, ui.q, ui.sort], () => {
+    const up = new Map(S.upcoming.map(x => [keyOf(x), x]));
+    const rows = [];
+    for (const e of S.events) { if (L.isParking(e.name)) continue; const x = up.get(keyOf(e)); rows.push({ ...e, from: e.siteHow === 'confirmed' || e.siteHow === 'ai' || x ? 'Both' : 'DataIQ', sale: x ? x.sale : '', maxPrice: x ? x.maxPrice : null }); }
+    for (const t of S.tmOnly || []) rows.push({ ...t, from: 'TicketMetric' });
+    const q = L.norm(ui.q || '');
+    const list = rows.filter(r => !q || L.norm(r.name + ' ' + r.venue + ' ' + (r.city || '')).includes(q));
+    const k = ui.sort;
+    list.sort(k === 'name' ? (a, b) => a.name.localeCompare(b.name) : k === 'getin' ? (a, b) => (a.getin ?? 1e9) - (b.getin ?? 1e9) : k === 'day' ? (a, b) => a.day.localeCompare(b.day) : (a, b) => (b[k] ?? -1) - (a[k] ?? -1));
+    return list;
+  });
+}
+function allRows(list) {
+  const n = v => v == null ? '–' : num(v);
+  const link = r => { const url = https(r.url); const s = r.site === 'Unknown' ? '' : r.site; return url ? logoBtn(s || 'Page', url, 'Open the ' + (s || 'ticket') + ' page') : `<span class="hint">${esc(s || '–')}</span>`; };
+  return `<div class="scroll alltbl"><table><thead><tr><th>Show</th><th>Date</th><th>Source</th><th>Site</th><th>Vivid</th><th>Today</th><th>3d</th><th>7d</th><th>30d</th><th>Total</th><th>Listed</th><th>Avg sold</th><th>Get-in</th><th>On sale</th></tr></thead><tbody>` +
+    list.map(r => `<tr><td><b>${esc(r.name)}</b><br><span class="hint">${esc(r.venue)}${r.city ? ' · ' + esc(r.city) : ''}</span></td><td>${esc(fmtDay(r.day))}</td><td><span class="tag">${esc(r.from)}</span></td><td class="btns">${link(r)}</td><td class="btns">${r.vsId ? logoBtn('Vivid', 'https://www.vividseats.com/tickets/production/' + encodeURIComponent(r.vsId), 'Open on Vivid Seats') : ''}</td><td>${n(r.s0)}</td><td>${n(r.s3)}</td><td>${n(r.s7)}</td><td>${n(r.s30)}</td><td>${n(r.total)}</td><td>${n(r.listed)}</td><td>${r.atp ? usd(r.atp) : '–'}</td><td>${r.getin ? usd(r.getin) : '–'}</td><td>${esc(r.sale || '')}</td></tr>`).join('') + '</tbody></table></div>';
+}
+
 function soonList() {
   const set = S.settings, q = L.norm(ui.q);
   return S.upcoming.filter(u => !L.isParking(u.name) && !S.hiddenArtists[L.artistKey(u.name)] && !S.hiddenShows[upId(u)] && (!set.hideBig || !u.big) &&
@@ -153,6 +176,26 @@ function soonGroups(list) {
 }
 
 /* ---------- the drawer ---------- */
+// Individual sales, shown in the empty middle of the card, with a filter above Section, Row and Qty.
+function salesPanel(e) {
+  const d = S.details[e.id] || {};
+  if (!ui.salesOpen[e.id] || !d.sales || !d.sales.length) return '';
+  const f = ui.salesF[e.id] || {}, all = d.sales;
+  const opts = (key, label) => {
+    const vals = [...new Set(all.map(s => String(s[key] ?? '')))].sort((x, y) => x.localeCompare(y, undefined, { numeric: true }));
+    return `<select data-sf="${key}"><option value="">${label}</option>${vals.map(v => `<option value="${esc(v)}" ${v === (f[key] || '') ? 'selected' : ''}>${esc(v || '(none)')}</option>`).join('')}</select>`;
+  };
+  const rows = all.filter(s => (!f.section || String(s.section || '') === f.section) && (!f.row || String(s.row || '') === f.row) && (!f.qty || String(s.qty) === f.qty));
+  const active = f.section || f.row || f.qty;
+  return `<div class="salesbox">
+    <div class="sbhead"><b>Individual sales</b> <span class="hint">${num(rows.length)} of ${num(all.length)}${d.salesTotal > all.length ? ' (newest ' + num(all.length) + ' of ' + num(d.salesTotal) + ')' : ''}</span>${active ? ' <button data-act="clearSales" class="mini">Clear filters</button>' : ''}</div>
+    <div class="scroll"><table class="sales"><thead>
+      <tr><th>Date</th><th>Section</th><th>Row</th><th>Qty</th><th>Each</th></tr>
+      <tr class="flt"><th></th><th>${opts('section', 'All')}</th><th>${opts('row', 'All')}</th><th>${opts('qty', 'All')}</th><th></th></tr>
+    </thead><tbody>${rows.map(s => `<tr><td>${esc(s.date)}</td><td>${esc(s.section)}</td><td>${esc(s.row)}</td><td>${s.qty}</td><td>${usd(s.price)}</td></tr>`).join('') || '<tr><td colspan="5" class="hint">No sales match these filters.</td></tr>'}</tbody></table></div>
+  </div>`;
+}
+
 function detailBody(e) {
   const d = S.details[e.id] || {}, busy = S.runtime.busy[e.id];
   let h = `<div class="btns" style="justify-content:flex-start;margin-top:10px">
@@ -179,16 +222,7 @@ function detailBody(e) {
   if (d.sales && d.sales.length) {
     const open = ui.salesOpen[e.id];
     h += `<div class="btns" style="justify-content:flex-start;margin-top:10px"><button data-act="toggleSales">${open ? 'Hide' : 'Show'} individual sales (${num(d.sales.length)}${d.salesTotal > d.sales.length ? ' of ' + num(d.salesTotal) : ''})</button></div>`;
-    if (open) {
-      const secs = [...new Set(d.sales.map(s => s.section || ''))].sort((x, y) => x.localeCompare(y, undefined, { numeric: true }));
-      const pick = ui.salesSec[e.id] || '';
-      const rows = pick ? d.sales.filter(s => (s.section || '') === pick) : d.sales;
-      h += `<div class="calc" style="margin:8px 0 4px">Section <select data-salesec><option value="">All sections (${d.sales.length})</option>${secs.map(x => `<option value="${esc(x)}" ${x === pick ? 'selected' : ''}>${esc(x || '(none)')} (${d.sales.filter(s => (s.section || '') === x).length})</option>`).join('')}</select>
-        <span class="hint">Newest ${num(rows.length)} shown.</span></div>
-        <div class="scroll"><table><tr><th>Date</th><th>Section</th><th>Row</th><th>Qty</th><th>Price each</th></tr>` +
-        rows.map(s => `<tr><td>${esc(s.date)}</td><td>${esc(s.section)}</td><td>${esc(s.row)}</td><td>${s.qty}</td><td>${usd(s.price)}</td></tr>`).join('') + '</table></div>';
-    }
-  } else if (d.salesNote) h += `<p class="hint">TicketMetric: ${esc(d.salesNote)}.</p>`;
+    } else if (d.salesNote) h += `<p class="hint">TicketMetric: ${esc(d.salesNote)}.</p>`;
   return h;
 }
 
@@ -255,15 +289,16 @@ function render() {
   document.querySelectorAll('#tabs [data-tab]').forEach(t => t.classList.toggle('on', t.dataset.tab === ui.tab));
   $('#filters').hidden = ui.tab === 'saved';
   $('#getinbox').hidden = ui.tab !== 'picks';
+  $('#hideBig').closest('label').hidden = ui.tab === 'all'; $('#nosport').closest('label').hidden = ui.tab === 'all';
   $('#tally').hidden = ui.tab !== 'picks';
   if (ui.tab === 'picks') { const t = cached('tally', [ver], () => L.pickStats(S)); const o = [[t.slow, `sold under ${set.min7} in 7 days`], [t.soon, `less than ${set.minDays} days away`], [t.big, 'big names'], [t.parking, 'parking passes'], [t.hidden, 'hidden by you'], [t.sports, 'sports']].filter(x => x[0]);
     setHtml($('#tally'), `DataIQ has ${num(t.total)} shows. ${num(t.shown)} match your settings. Left out: ${o.map(x => num(x[0]) + ' ' + x[1]).join(', ') || 'none'}.`); }
   $('#hideBig').checked = set.hideBig; $('#nosport').checked = set.nosport;
-  const sorts = ui.tab === 'soon' ? [['day', 'Soonest on sale'], ['score', 'Best first']] : [['score', 'Best first'], ['s7', 'Sold in 7 days'], ['s0', 'Sold today'], ['atp', 'Average sold price'], ['getin', 'Get-in, lowest first'], ['day', 'Show date']];
+  const sorts = ui.tab === 'all' ? [['day', 'Show date'], ['s7', 'Sold in 7 days'], ['total', 'Total sold'], ['getin', 'Get-in, lowest first'], ['name', 'Name A to Z']] : ui.tab === 'soon' ? [['day', 'Soonest on sale'], ['score', 'Best first']] : [['score', 'Best first'], ['s7', 'Sold in 7 days'], ['s0', 'Sold today'], ['atp', 'Average sold price'], ['getin', 'Get-in, lowest first'], ['day', 'Show date']];
   if (!sorts.some(x => x[0] === ui.sort)) ui.sort = sorts[0][0];
   setHtml($('#sort'), sorts.map(([v, t]) => `<option value="${v}" ${ui.sort === v ? 'selected' : ''}>${t}</option>`).join(''));
   // sites
-  const base = ui.tab === 'soon' ? S.upcoming : cached('base', [ver, ui.q, ui.gmin, ui.gmax], () => L.pickList(S, { site: 'All', q: ui.q, gmin: ui.gmin, gmax: ui.gmax }));
+  const base = ui.tab === 'all' ? allList() : ui.tab === 'soon' ? S.upcoming : cached('base', [ver, ui.q, ui.gmin, ui.gmax], () => L.pickList(S, { site: 'All', q: ui.q, gmin: ui.gmin, gmax: ui.gmax }));
   const count = cached('count', [ver, ui.tab, ui.q, ui.gmin, ui.gmax], () => { const c = {}; for (const e of base) c[e.site] = (c[e.site] || 0) + 1; return c; });
   setHtml($('#sites'), ['All', ...L.SITES].filter(s => s === 'All' || count[s] || ui.site === s).map(s => `<button data-site="${s}" class="${ui.site === s ? 'on' : ''}">${s}<small>${s === 'All' ? num(base.length) : num(count[s] || 0)}</small></button>`).join(''));
   // list
@@ -276,6 +311,10 @@ function render() {
       <li>${ok('dataiq')}Sign in to DataIQ <button data-act="signin" data-which="dataiq">Sign in</button></li>
       <li>${ok('tm')}Sign in to TicketMetric <button data-act="signin" data-which="tm">Sign in</button></li>
       <li>Press <b>Scan</b> at the top. The first scan takes a few minutes.</li></ol></div>`);
+  } else if (ui.tab === 'all') {
+    main.__cards = null;
+    const all = allList(), list = ui.site === 'All' ? all : all.filter(r => r.site === ui.site);
+    setHtml(main, `<div class="hint" style="margin:4px 2px 10px">${num(S.events.length)} shows from DataIQ and ${num((S.tmOnly || []).length)} more only on TicketMetric. ${num(list.length)} shown with your search and site filter. Settings like minimum sold do not apply here.</div>` + allRows(list.slice(0, ui.limit * 3)) + (list.length > ui.limit * 3 ? `<div class="empty"><button data-act="more">Show more (${num(list.length - ui.limit * 3)} left)</button></div>` : ''));
   } else if (ui.tab === 'soon') {
     const list = soonList();
     setHtml(main, list.length ? soonGroups(list.slice(0, ui.limit * 2)).map(([t, items]) => `<div class="group">${t}</div>${items.map(soonCard).join('')}`).join('') : '<div class="empty">No upcoming on-sales found. Press Scan with TicketMetric signed in.</div>');
@@ -301,8 +340,8 @@ function render() {
 
 /* ---------- events ---------- */
 function csvText() {
-  const list = ui.tab === 'soon' ? soonList() : visibleList();
-  const cols = ui.tab === 'soon' ? ['score', 'name', 'venue', 'city', 'day', 'market', 'sale', 'maxPrice', 'url'] : ['score', 'name', 'venue', 'city', 'state', 'day', 'site', 'radar', 's0', 's3', 's7', 's14', 's30', 'total', 'listed', 'getin', 'atp', 'url'];
+  const list = ui.tab === 'all' ? allList() : ui.tab === 'soon' ? soonList() : visibleList();
+  const cols = ui.tab === 'all' ? ['name', 'venue', 'city', 'day', 'from', 'site', 'url', 's0', 's3', 's7', 's30', 'total', 'listed', 'atp', 'getin', 'sale'] : ui.tab === 'soon' ? ['score', 'name', 'venue', 'city', 'day', 'market', 'sale', 'maxPrice', 'url'] : ['score', 'name', 'venue', 'city', 'state', 'day', 'site', 'radar', 's0', 's3', 's7', 's14', 's30', 'total', 'listed', 'getin', 'atp', 'url'];
   const cell = v => { let s = String(v ?? ''); if (/^[=+\-@]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
   return [cols.join(','), ...list.map(e => cols.map(c => cell(e[c])).join(','))].join('\n');
 }
@@ -336,6 +375,7 @@ document.addEventListener('click', async e => {
     case 'forgetTmKey': ui.loginMsg = {}; await call('forgetTmKey'); $('#modal').innerHTML = settingsHtml(); return render();
     case 'forgetAiKey': ui.loginMsg = {}; await call('forgetAiKey'); $('#modal').innerHTML = settingsHtml(); return render();
     case 'more': ui.limit += 40; return render();
+    case 'clearSales': ui.salesF[id] = {}; return render();
     case 'toggleSales': ui.salesOpen[id] = !ui.salesOpen[id]; return render();
     case 'csv': return call('saveCsv', csvText());
     case 'watch': S.watch[id] ? delete S.watch[id] : S.watch[id] = true; ver++; render(); return call('watch', id);
@@ -356,7 +396,7 @@ document.addEventListener('change', e => {
   const t = e.target;
   if (t.dataset.set) { const v = t.type === 'checkbox' ? t.checked : t.value; S.settings[t.dataset.set] = t.type === 'checkbox' ? v : Math.max(0, Number(v) || 0); ver++; render(); return call('setSetting', t.dataset.set, v); }
   if (t.dataset.list) { S.settings.lists[t.dataset.list] = t.checked; ver++; render(); return call('setList', t.dataset.list, t.checked); }
-  if (t.hasAttribute('data-salesec')) { ui.salesSec[t.closest('[data-id]').dataset.id] = t.value; return render(); }
+  if (t.hasAttribute('data-sf')) { const id = t.closest('[data-id]').dataset.id; ui.salesF[id] = { ...(ui.salesF[id] || {}), [t.dataset.sf]: t.value }; return render(); }
   if (t.id === 'hideBig' || t.id === 'nosport') { S.settings[t.id] = t.checked; ver++; render(); return call('setSetting', t.id, t.checked); }
   if (t.id === 'sort') { ui.sort = t.value; render(); }
 });

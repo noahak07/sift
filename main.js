@@ -29,7 +29,7 @@ const DEFAULTS = {
 const NUMERIC = ['fee', 'cushion', 'minDays', 'min7', 'bigName', 'deepCount', 'salesCount', 'autoPull', 'linkCount', 'aiDaily', 'everyHours'];
 const BOOLEAN = ['aiOn', 'hideBig', 'nosport', 'startWithWindows', 'notify'];
 
-let S = { urlChecks: {}, aiVivid: {}, ai: { day: '', n: 0, found: 0, searches: 0 }, tmapi: { day: '', n: 0, found: 0 }, settings: { ...DEFAULTS }, events: [], upcoming: [], details: {}, known: [], venueSites: {}, hiddenArtists: {}, hiddenShows: {}, watch: {}, faces: {}, lastScan: null };
+let S = { tmOnly: [], urlChecks: {}, aiVivid: {}, ai: { day: '', n: 0, found: 0, searches: 0 }, tmapi: { day: '', n: 0, found: 0 }, settings: { ...DEFAULTS }, events: [], upcoming: [], details: {}, known: [], venueSites: {}, hiddenArtists: {}, hiddenShows: {}, watch: {}, faces: {}, lastScan: null };
 const rt = { active: false, text: '', pct: 0, sources: {}, accounts: { dataiq: 'unknown', tm: 'unknown' }, error: '', busy: {}, tick: 0 };
 const run = { stop: false, tmWin: null, wins: [] };
 let win = null, tray = null, quitting = false, artists = new Map();
@@ -237,7 +237,6 @@ function scoreEvents(raw) {
   const out = [];
   for (const e of raw) {
     if (L.isParking(e.name)) continue;
-    if (!(e.s7 >= 3 || e.s30 >= 10 || S.watch[e.id])) continue;
     Object.assign(e, L.scoreEvent(e, artists.get(L.artistKey(e.name)), S.settings));
     const old = prev.get(e.id);
     e.isNew = !first && !old;
@@ -254,6 +253,17 @@ function scoreEvents(raw) {
 function retag() {
   for (const e of S.events) { const c = S.urlChecks[e.tmId]; e.tmBad = !!(c && c.ok === false); if (!e.vsId && S.aiVivid[vkey(e)]) { e.vsId = S.aiVivid[vkey(e)]; e.vsHow = 'ai'; } }
   L.tagSites(S.events, S.known, S.venueSites);
+  // Shows TicketMetric knows about that DataIQ does not list, so the All shows tab can hold both sources.
+  const have = new Set(S.events.map(e => e.day + '|' + L.norm(e.venue) + '|' + L.artistKey(e.name)));
+  const up = new Map(S.upcoming.map(u => [u.day + '|' + L.norm(u.venue) + '|' + L.artistKey(u.name), u]));
+  const only = [];
+  for (const k of S.known) {
+    const key = k.day + '|' + L.norm(k.venue) + '|' + L.artistKey(k.name);
+    if (have.has(key) || L.isParking(k.name)) continue;
+    const u = up.get(key) || {};
+    only.push({ id: 'tm|' + key, name: k.name, venue: k.venue, city: k.city || u.city || '', day: k.day, site: k.url ? (L.siteFromUrl(k.url) || k.site) : k.site, url: k.url || u.url || '', sale: k.sale || u.sale || '', maxPrice: u.maxPrice != null ? u.maxPrice : null });
+  }
+  S.tmOnly = only;
   for (const u of S.upcoming) {
     const a = artists.get(L.artistKey(u.name));
     Object.assign(u, L.scoreUpcoming(u, a), { big: !!a && a.total >= S.settings.bigName });
