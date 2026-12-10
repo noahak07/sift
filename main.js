@@ -516,7 +516,7 @@ async function askTick() {
       try { r = await AI.lookup(gkey, e, needPrimary, needVivid, f, 'gemini'); bg.gemWait = 0; }
       catch (x) {
         // Gemini's free allowance ran out or it is busy: use Claude for this show if there is a Claude key, else wait.
-        if ((x.status === 429 || x.status === 503) && ckey) { who = 'Claude'; r = await AI.lookup(ckey, e, needPrimary, needVivid, f, 'claude'); }
+        if ((x.status === 429 || x.status === 503 || x.status === 404 || x.noSearch) && ckey) { who = 'Claude'; r = await AI.lookup(ckey, e, needPrimary, needVivid, f, 'claude'); }
         else { if (x.status === 429) bg.gemWait = Math.min(3600e3, (bg.gemWait || 60e3) * 2); throw x; }
       }
     } else r = await AI.lookup(ckey, e, needPrimary, needVivid, f, 'claude');
@@ -534,7 +534,9 @@ async function askTick() {
     save(); pushBg();
   } catch (x) {
     log('ai error', x.status || '', x.message);
-    if (x.status === 401) { bg.errorUntil = Date.now() + 36e5; source('AI helper', 'bad', 'The API key was rejected. Check it in Settings.'); }
+    if (x.noSearch) { bg.errorUntil = Date.now() + 6 * 36e5; source('AI helper', 'bad', "Google's free Gemini plan has no web search for this key. Add a Claude key, or turn on billing in Google AI Studio."); }
+    else if (x.status === 404 && /no longer available|not found/i.test(x.message)) { bg.errorUntil = Date.now() + 6 * 36e5; source('AI helper', 'bad', 'Google has switched off the Gemini models Sift tries for this key. Add a Claude key instead.'); }
+    else if (x.status === 401) { bg.errorUntil = Date.now() + 36e5; source('AI helper', 'bad', 'The API key was rejected. Check it in Settings.'); }
     else if (x.status === 429 || x.status === 529 || x.status === 503) { const w = Math.max(bg.gemWait || 60e3, (x.retryAfter || 0) * 1e3); bg.errorUntil = Date.now() + w; source('AI helper', 'ok', w > 120e3 ? `Free allowance used up, trying again in ${Math.round(w / 60e3)} minutes` : 'Busy, waiting a minute…'); }
     else { bg.errorUntil = Date.now() + 5 * 60e3; source('AI helper', 'bad', x.message.slice(0, 140)); }
   } finally { bg.asking = false; }

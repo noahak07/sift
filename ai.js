@@ -7,7 +7,9 @@ const URL_API = process.env.SIFT_AI_URL || 'https://api.anthropic.com/v1/message
 const MODELS = ['claude-haiku-5-5', 'claude-sonnet-5-5'];
 // Gemini's free tier allows Google Search on the 2.5 models only (about 500 searches a day, shared between the two).
 const GEMINI_URL = process.env.SIFT_GEMINI_URL || 'https://generativelanguage.googleapis.com/v1beta/models';
-const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+// New Google projects can no longer use the 2.5 models (404 "no longer available to new users"), so the newer ones come after them.
+const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.1-flash-lite'];
+const gone = new Set(); // models that said 404 this session are not asked again
 const RESALE = /stubhub|seatgeek|vividseats|tickpick|gametime|viagogo|ticketnetwork|ticketsmarter|ticketliquidator|flashseats|razorgator|ticketcity|tickets-center|ticketsearch|ticketsnow|hellotickets|catchmovement|concertfix|gotickets|cashortrade|eventticketscenter|ticketclub|ticketsonsale|goldstar|fanxchange|ticketmaster\.com\/.*resale|google\.|bing\.|facebook\.|instagram\.|youtube\.|wikipedia\.|songkick|bandsintown|jambase|ticketsales|americanarenas/i;
 
 const SYSTEM = 'You find the official first-sale (primary) ticket page for a live event, and the Vivid Seats page for it. ' +
@@ -69,7 +71,13 @@ async function askGemini(key, model, e, needPrimary, needVivid, fetchFn) {
   });
   const text = await r.text();
   let j = null; try { j = JSON.parse(text); } catch { /* not json */ }
-  if (!r.ok) { const err = httpError(r, j, text, 'Gemini'); if (r.status === 400 && /API key/i.test(err.message)) err.status = 401; throw err; }
+  if (!r.ok) {
+    const err = httpError(r, j, text, 'Gemini'); err.model = model;
+    if (r.status === 400 && /API key/i.test(err.message)) err.status = 401;
+    // A quota of zero, or a complaint about grounding, means the free plan has no web search for this model, not that it is busy.
+    if (r.status === 429 && /ground|google.?search|limit: ?0/i.test(err.message)) err.noSearch = true;
+    throw err;
+  }
   const c = j && j.candidates && j.candidates[0];
   const out = ((c && c.content && c.content.parts) || []).map(p => p.text || '').join('\n');
   const searches = (c && c.groundingMetadata && c.groundingMetadata.webSearchQueries || []).length;
@@ -81,8 +89,14 @@ async function lookup(key, e, needPrimary, needVivid, fetchFn, provider) {
   let res = null, lastErr = null;
   const gem = provider === 'gemini';
   for (const model of gem ? GEMINI_MODELS : MODELS) {
+    if (gone.has(model)) continue;
     try { res = await (gem ? askGemini : ask)(key, model, e, needPrimary, needVivid, fetchFn); lastErr = null; break; }
-    catch (x) { lastErr = x; if (!(x.status === 400 || x.status === 404)) break; /* this model may not support search: try the next */ }
+    catch (x) {
+      if (x.status === 404) gone.add(model);
+      // try the next model when this one is gone, cannot search, or has no free search
+      if (!(x.status === 400 || x.status === 404 || (gem && x.noSearch))) { lastErr = x; break; }
+      if (!lastErr || x.status !== 404) lastErr = x;
+    }
   }
   if (lastErr) throw lastErr;
   const a = res.answer, out = { primary: null, vivid: null, searches: res.searches, note: '' };
