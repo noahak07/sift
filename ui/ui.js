@@ -131,9 +131,9 @@ function soonCard(u) {
   return `<article class="card" data-up="${esc(upId(u))}">
     <div class="scorebox"><div class="ring ${cls}" style="--p:${u.score || 0}"><span>${u.score ?? '?'}</span></div><span class="tier">${label}</span></div>
     <div class="body">
-      <div class="title">${esc(u.name)}<span class="tag site">${esc(u.market || u.site)}</span>${u.big ? '<span class="tag">Big name</span>' : ''}</div>
+      <div class="title">${esc(u.name)}<span class="tag site">${esc(u.market || u.site)}</span><span class="tag">${esc(u.kind || 'On sale')}</span>${u.big ? '<span class="tag">Big name</span>' : ''}</div>
       <div class="meta">${esc(u.venue)} · ${esc(u.city)} · ${esc(fmtDay(u.day))}${u.cap ? ' · holds ' + num(u.cap) : ''}</div>
-      <div class="stats"><div><b>${esc(saleLabel(u.sale))}</b><small>on sale</small></div>${u.maxPrice ? `<div><b>${usd(u.maxPrice)}</b><small>top listed price</small></div>` : ''}</div>
+      <div class="stats"><div><b>${esc(saleLabel(u.sale))}</b><small>${esc((u.kind || 'on sale').toLowerCase())}</small></div>${u.maxPrice ? `<div><b>${usd(u.maxPrice)}</b><small>top listed price</small></div>` : ''}</div>
       <div class="why">${esc(u.why.join(' · '))}</div>
     </div>
     <div class="side"><div class="btns">${link ? `<button data-open="${esc(link)}">Open ↗</button>` : ''}</div>
@@ -164,17 +164,21 @@ function allRows(list) {
 }
 
 const onsaleRows = () => (S.onsale && S.onsale.rows) || [];
+const dayBounds = () => { const s = new Date(); s.setHours(0, 0, 0, 0); return [s.getTime(), s.getTime() + 864e5]; };
 function soonList() {
-  const set = S.settings, q = L.norm(ui.q);
-  return onsaleRows().filter(u => !L.isParking(u.name) && !S.hiddenArtists[L.artistKey(u.name)] && !S.hiddenShows[upId(u)] &&
-    (ui.site === 'All' || u.site === ui.site) && (!q || L.norm(u.name + ' ' + u.venue + ' ' + u.city).includes(q)) && saleTime(u.sale) > Date.now() - 864e5)
-    .sort((a, b) => ui.sort === 'score' ? (b.score ?? -1) - (a.score ?? -1) : saleTime(a.sale) - saleTime(b.sale));
+  const set = S.settings, q = L.norm(ui.q), [d0, d1] = dayBounds();
+  return onsaleRows().filter(u => { const t = saleTime(u.sale); return t >= d0 && t < d1 && !L.isParking(u.name) && !S.hiddenArtists[L.artistKey(u.name)] && !S.hiddenShows[upId(u)] &&
+    (ui.site === 'All' || u.site === ui.site) && (!q || L.norm(u.name + ' ' + u.venue + ' ' + u.city).includes(q)); })
+    .sort((a, b) => ui.sort === 'score' ? (b.score ?? -1) - (a.score ?? -1) : (Math.floor(saleTime(a.sale) / 36e5) - Math.floor(saleTime(b.sale) / 36e5)) || (b.score ?? -1) - (a.score ?? -1));
 }
 function soonGroups(list) {
-  // Best-first keeps one list; by time, the shows are grouped under the hour they go on sale.
   if (ui.sort === 'score') return [['Best plays first', list]];
-  const g = new Map();
-  for (const u of list) { const m = String(u.sale).match(/(\d{1,2}):\d{2} ([AP]M)\s*(\w{2,4})?/); const k = m ? `${m[1]} ${m[2]} ${m[3] || ''}`.trim() : 'Time not listed'; if (!g.has(k)) g.set(k, []); g.get(k).push(u); }
+  const g = new Map(), nowH = Math.floor(Date.now() / 36e5);
+  for (const u of list) {
+    const t = saleTime(u.sale), h = Math.floor(t / 36e5), d = new Date(t);
+    const k = d.toLocaleTimeString('en-US', { hour: 'numeric' }) + (h < nowH ? ' · already on sale' : h === nowH ? ' · this hour' : '');
+    if (!g.has(k)) g.set(k, []); g.get(k).push(u);
+  }
   return [...g.entries()];
 }
 
@@ -294,7 +298,7 @@ function render() {
   $('#tally').hidden = ui.tab !== 'picks';
   if (ui.tab === 'picks') { const t = cached('tally', [ver], () => L.pickStats(S)); const o = [[t.slow, `sold under ${set.min7} in 7 days`], [t.soon, `less than ${set.minDays} days away`], [t.parking, 'parking passes'], [t.hidden, 'hidden by you'],].filter(x => x[0]);
     setHtml($('#tally'), `DataIQ has ${num(t.total)} shows. ${num(t.shown)} match your settings. Left out: ${o.map(x => num(x[0]) + ' ' + x[1]).join(', ') || 'none'}.`); }
-  const sorts = ui.tab === 'all' ? [['day', 'Show date'], ['s7', 'Sold in 7 days'], ['total', 'Total sold'], ['getin', 'Get-in, lowest first'], ['name', 'Name A to Z']] : ui.tab === 'soon' ? [['score', 'Best plays first'], ['day', 'By on-sale time']] : [['score', 'Best first'], ['s7', 'Sold in 7 days'], ['s0', 'Sold today'], ['atp', 'Average sold price'], ['getin', 'Get-in, lowest first'], ['day', 'Show date']];
+  const sorts = ui.tab === 'all' ? [['day', 'Show date'], ['s7', 'Sold in 7 days'], ['total', 'Total sold'], ['getin', 'Get-in, lowest first'], ['name', 'Name A to Z']] : ui.tab === 'soon' ? [['hour', 'By hour'], ['score', 'Best plays first']] : [['score', 'Best first'], ['s7', 'Sold in 7 days'], ['s0', 'Sold today'], ['atp', 'Average sold price'], ['getin', 'Get-in, lowest first'], ['day', 'Show date']];
   if (!sorts.some(x => x[0] === ui.sort)) ui.sort = sorts[0][0];
   setHtml($('#sort'), sorts.map(([v, t]) => `<option value="${v}" ${ui.sort === v ? 'selected' : ''}>${t}</option>`).join(''));
   // sites
@@ -317,8 +321,8 @@ function render() {
     setHtml(main, `<div class="hint" style="margin:4px 2px 10px">${num(S.events.length)} shows from DataIQ and ${num((S.tmOnly || []).length)} more only on TicketMetric. ${num(list.length)} shown with your search and site filter. Settings like minimum sold do not apply here.</div>` + allRows(list.slice(0, ui.limit * 3)) + (list.length > ui.limit * 3 ? `<div class="empty"><button data-act="more">Show more (${num(list.length - ui.limit * 3)} left)</button></div>` : ''));
   } else if (ui.tab === 'soon') {
     const list = soonList();
-    const o = S.onsale || {}; const head = `<div class="hint" style="margin:4px 2px 10px">${num(onsaleRows().length)} US and Canada public on-sales today from Shows On Sale, ranked by how the artist has resold in your data plus venue size${o.at ? '. Updated ' + esc(new Date(o.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })) : ''}. <button data-act="refreshOnsale" class="mini">Refresh</button></div>`;
-    setHtml(main, head + (list.length ? soonGroups(list.slice(0, ui.limit * 2)).map(([t, items]) => `<div class="group">${t}</div>${items.map(soonCard).join('')}`).join('') : (rt.accounts.sos === 'ok' ? '<div class="empty">No US or Canada public on-sales found for today yet.</div>' : '<div class="empty">Sign in to Shows On Sale to see today\'s on-sales. <button data-act="signin" data-which="sos">Sign in</button></div>')));
+    const o = S.onsale || {}; const head = `<div class="hint" style="margin:4px 2px 10px">${num(soonList().length)} presales and public on-sales going live today in the US and Canada, by the hour from Shows On Sale. Scored on the artist's past resale in your data plus venue size${o.at ? '. Pulled ' + esc(new Date(o.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })) + ', once a day at 7 AM' : ''}. <button data-act="refreshOnsale" class="mini">Refresh</button></div>`;
+    setHtml(main, head + (list.length ? soonGroups(list.slice(0, ui.limit * 2)).map(([t, items]) => `<div class="group">${t}</div>${items.map(soonCard).join('')}`).join('') : (rt.accounts.sos === 'ok' ? '<div class="empty">No US or Canada presales or on-sales found for today yet (Sift pulls the list at 7 AM).</div>' : '<div class="empty">Sign in to Shows On Sale to see today\'s on-sales. <button data-act="signin" data-which="sos">Sign in</button></div>')));
   } else if (ui.tab === 'saved') {
     const saved = S.events.filter(e => S.watch[e.id]);
     const hid = [...Object.entries(S.hiddenArtists).map(([k, v]) => ['artist', k, v]), ...Object.entries(S.hiddenShows).map(([k, v]) => ['show', k, v])];
@@ -350,7 +354,7 @@ function csvText() {
 document.addEventListener('click', async e => {
   const t = e.target.closest('button'); if (!t || !S) return;
   if (t.dataset.open) return call('open', t.dataset.open);
-  if (t.dataset.tab) { ui.tab = t.dataset.tab; if (ui.tab === 'soon') ui.sort = 'score'; ui.limit = 40; ui.open = null; return render(); }
+  if (t.dataset.tab) { ui.tab = t.dataset.tab; if (ui.tab === 'soon') ui.sort = 'hour'; ui.limit = 40; ui.open = null; return render(); }
   if (t.dataset.site) { ui.site = t.dataset.site; ui.limit = 40; return render(); }
   const act = t.dataset.act; if (!act) return;
   const card = t.closest('[data-id]'), up = t.closest('[data-up]');

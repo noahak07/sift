@@ -295,45 +295,53 @@ async function readSos(manual) {
   if (sosBusy || quitting) return false;
   sosBusy = true; let w = null;
   try {
-    source('Shows On Sale', 'ok', "Reading today's on-sales…");
+    source('Shows On Sale', 'ok', "Reading today's presales and on-sales…");
     w = await hidden('sos', SOS + '/dashboard');
     await sleep(3000);
     const here = new URL(w.webContents.getURL());
     if (here.origin !== SOS || /\/login/.test(here.pathname)) { account('sos', 'out'); source('Shows On Sale', 'bad', 'Sign in needed'); return false; }
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/New_York';
     const today = new Date().toLocaleDateString('en-CA', { timeZone: tz });
-    const api = `https://neo.showsonsale.com/api/events?q=${encodeURIComponent(tz)}&es=-1&p=all&d=0&y=${today}&t=1&da=0&co=US&co=CA&c=0&it=false&uoh=false`;
-    const r = await w.webContents.executeJavaScript(`(async () => {
-      const r = await fetch(${JSON.stringify(api)}, { credentials: 'include' });
-      if (!r.ok) return { error: r.status };
-      const j = await r.json();
-      return { rows: (j.events || []).map(x => ({ id: x.primaryEventId, name: x.name, artist: x.artistGroupName, venue: x.venue, cap: x.venueCapacity, city: x.city, state: x.state, country: x.country, vd: x.venueDate, pub: x.publicSaleDateTime, hi: x.highPrice, cur: x.currencySymbol, url: x.eventUrl, tm: !!(x.isTicketmaster || x.isLiveNation) })) };
-    })()`, true);
-    if (!r || r.error) {
-      if (r && (r.error === 401 || r.error === 403)) { account('sos', 'out'); source('Shows On Sale', 'bad', 'Sign in needed'); }
-      else source('Shows On Sale', 'bad', 'Could not read the list' + (r && r.error ? ' (' + r.error + ')' : ''));
-      return false;
+    const apiFor = t => `https://neo.showsonsale.com/api/events?q=${encodeURIComponent(tz)}&es=-1&p=all&d=0&y=${today}&t=${t}&da=0&co=US&co=CA&c=0&it=false&uoh=false`;
+    const rows = []; const seen = new Set(); let okAny = false;
+    for (const [t, kind] of [[0, 'Presale'], [1, 'Public sale']]) {
+      const r = await w.webContents.executeJavaScript(`(async () => {
+        const r = await fetch(${JSON.stringify(apiFor(t))}, { credentials: 'include' });
+        if (!r.ok) return { error: r.status };
+        const j = await r.json();
+        return { rows: (j.events || []).map(x => ({ id: x.primaryEventId, name: x.name, artist: x.artistGroupName, venue: x.venue, cap: x.venueCapacity, city: x.city, state: x.state, country: x.country, vd: x.venueDate, pre: x.presaleBeginDateTime, pub: x.publicSaleDateTime, hi: x.highPrice, cur: x.currencySymbol, url: x.eventUrl, tm: !!(x.isTicketmaster || x.isLiveNation) })) };
+      })()`, true);
+      if (!r || r.error) {
+        if (r && (r.error === 401 || r.error === 403)) { account('sos', 'out'); source('Shows On Sale', 'bad', 'Sign in needed'); return false; }
+        continue;
+      }
+      okAny = true;
+      for (const x of r.rows) {
+        const when = kind === 'Presale' ? (x.pre || '') : (x.pub || '');
+        if (!when || /^0001/.test(when) || !x.vd || (x.country !== 'United States' && x.country !== 'Canada')) continue;
+        const d = new Date(when); if (isNaN(d)) continue;
+        if (d.toLocaleDateString('en-CA', { timeZone: tz }) !== today) continue; // only shows that go on sale today
+        const key = x.id + '|' + kind; if (seen.has(key)) continue; seen.add(key);
+        const sale = d.toLocaleDateString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+        let url = ''; try { const u = new URL(String(x.url || '')); if (u.protocol === 'https:') url = u.href; } catch { /* no link */ }
+        rows.push({ id: 'sos|' + key, kind, name: String(x.name || '').slice(0, 200), artist: String(x.artist || '').slice(0, 120), venue: String(x.venue || '').slice(0, 160), city: [x.city, x.state].filter(Boolean).join(', '), day: String(x.vd).slice(0, 10), sale, cap: sosNum(x.cap), maxPrice: x.cur === '$' && x.hi > 0 ? x.hi : null, site: x.tm ? 'Ticketmaster' : 'Other', market: '', url });
+      }
     }
-    const rows = [];
-    for (const x of r.rows) {
-      if (!x.pub || /^0001/.test(x.pub) || !x.vd || (x.country !== 'United States' && x.country !== 'Canada')) continue;
-      const t = new Date(x.pub); if (isNaN(t)) continue;
-      const sale = t.toLocaleDateString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric' }) + ' ' + t.toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
-      let url = ''; try { const u = new URL(String(x.url || '')); if (u.protocol === 'https:') url = u.href; } catch { /* no link */ }
-      rows.push({ id: 'sos|' + x.id, name: String(x.name || '').slice(0, 200), artist: String(x.artist || '').slice(0, 120), venue: String(x.venue || '').slice(0, 160), city: [x.city, x.state].filter(Boolean).join(', '), day: String(x.vd).slice(0, 10), sale, cap: sosNum(x.cap), maxPrice: x.cur === '$' && x.hi > 0 ? x.hi : null, site: x.tm ? 'Ticketmaster' : 'Other', market: '', url });
-    }
+    if (!okAny) { source('Shows On Sale', 'bad', 'Could not read the list'); return false; }
     S.onsale = { date: today, at: Date.now(), rows };
     account('sos', 'ok');
-    source('Shows On Sale', 'ok', `${rows.length} US and Canada public on-sales today`);
+    source('Shows On Sale', 'ok', `${rows.length} US and Canada presales and on-sales today`);
     retag(); save(); push();
     return true;
   } catch (e) { log('sos read', e.message); source('Shows On Sale', 'bad', String(e.message).slice(0, 120)); return false; }
   finally { sosBusy = false; if (w && !w.isDestroyed()) w.destroy(); }
 }
+// Once a day at 7:00 AM (or when Sift is first open after 7), never again that day unless you press Refresh.
 function onsaleTick() {
   if (rt.accounts.sos !== 'ok' || sosBusy || quitting) return;
-  const today = new Date().toLocaleDateString('en-CA');
-  if (!S.onsale || S.onsale.date !== today || Date.now() - S.onsale.at > 30 * 60e3) readSos();
+  const now = new Date(), today = now.toLocaleDateString('en-CA');
+  if (now.getHours() < 7) return;
+  if (!S.onsale || S.onsale.date !== today) readSos();
 }
 
 async function readTicketmetric(w) {
