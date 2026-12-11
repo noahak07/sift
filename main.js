@@ -598,7 +598,10 @@ async function askTick() {
   const st = aiDay(), lim = S.settings.aiDaily;
   if (lim > 0 && st.n >= lim) { source('AI helper', 'ok', `Paused for today: ${st.n} looked up (limit ${lim}), ${st.found} found`); return; }
   const recent = id => { const d = S.details[id]; return d && d.aiTried && Date.now() - d.aiTried < 36e5 * 24 * 7; };
-  const e = picks().find(x => !recent(x.id) && ((!x.url || x.urlFallback) || !x.vsId) && !(HEX.test(x.tmId || '') && !x.tmBad && x.url && !(S.urlChecks[x.tmId])));
+  const ok = x => !recent(x.id) && !(HEX.test(x.tmId || '') && !x.tmBad && x.url && !(S.urlChecks[x.tmId]));
+  // Shows with no real ticket page come first (best picks first); Vivid-only gaps wait until those are done.
+  const list = picks();
+  const e = list.find(x => ok(x) && (!x.url || x.urlFallback)) || list.find(x => ok(x) && !x.vsId);
   if (!e) { source('AI helper', 'ok', `Nothing left to look up (${st.found} found today)`); return; }
   bg.asking = true;
   const id = e.id, needPrimary = !e.url || e.urlFallback, needVivid = !e.vsId;
@@ -632,7 +635,8 @@ async function askTick() {
     save(); pushBg();
   } catch (x) {
     log('ai error', x.status || '', x.message);
-    if (x.noSearch) { bg.errorUntil = Date.now() + 6 * 36e5; source('AI helper', 'bad', "Google's free Gemini plan has no web search for this key. Turn on billing for it in Google AI Studio (search is then 5,000 a month free), or add a Claude key."); }
+    if (x.status === 402 || /prepay|credits? (are|is) depleted/i.test(x.message || '')) { bg.errorUntil = Date.now() + 2 * 36e5; source('AI helper', 'bad', `Your Gemini credit is used up (${aiDay().found} links found today). Add credit in Google AI Studio, under Billing, and Sift carries on by itself.`); }
+    else if (x.noSearch) { bg.errorUntil = Date.now() + 6 * 36e5; source('AI helper', 'bad', "Google's free Gemini plan has no web search for this key. Turn on billing for it in Google AI Studio (search is then 5,000 a month free), or add a Claude key."); }
     else if (x.status === 404 && /no longer available|not found/i.test(x.message)) { bg.errorUntil = Date.now() + 6 * 36e5; source('AI helper', 'bad', 'Google has switched off the Gemini models Sift tries for this key. Add a Claude key instead.'); }
     else if (x.status === 401) { bg.errorUntil = Date.now() + 36e5; source('AI helper', 'bad', 'The API key was rejected. Check it in Settings.'); }
     else if (x.status === 429 || x.status === 529 || x.status === 503) { const w = Math.max(bg.gemWait || 60e3, (x.retryAfter || 0) * 1e3); bg.errorUntil = Date.now() + w; source('AI helper', 'ok', w > 120e3 ? `Free allowance used up, trying again in ${Math.round(w / 60e3)} minutes` : 'Busy, waiting a minute…'); }
