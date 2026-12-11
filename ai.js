@@ -31,6 +31,23 @@ function parseAnswer(text) {
   try { const j = JSON.parse(s.slice(a, b + 1)); return j && typeof j === 'object' ? j : null; } catch { return null; }
 }
 
+// The address has to be one specific show, not an artist, venue, category or search page (those list many shows and always look "right").
+const NOT_EVENT = /\/(artists?|performers?|venues?|categor(y|ies)|search|discover|browse|promoters?|tours?|cities|city|genres?|calendar|teams?|festivals?|packages?|season|series|collections?)(\/|$|\?)/i;
+function isEventPage(u) {
+  let x; try { x = new URL(u); } catch { return false; }
+  const h = x.hostname.replace(/^www\./, ''), p = x.pathname;
+  if (NOT_EVENT.test(p) && !/\/event\//i.test(p)) return false;
+  if (/ticketmaster\.|livenation\./.test(h)) return /\/event\/[0-9A-Za-z]{8,}/.test(p);
+  if (/(^|\.)axs\.com$/.test(h)) return /\/events\/\d+/.test(p);
+  if (/ticketweb\./.test(h)) return /\/event\//.test(p);
+  if (/etix\.com$/.test(h)) return /\/ticket\/(p|e|v)\/|\/ticket\/.*\d/.test(p);
+  if (/dice\.fm$/.test(h)) return /\/event\//.test(p);
+  if (/eventim\./.test(h)) return /\/event\//.test(p);
+  if (/tixr\.com$/.test(h)) return /\/events\//.test(p);
+  if (/eventbrite\./.test(h)) return /\/e\//.test(p);
+  if (/admitone\.com$/.test(h)) return /\/events?\//.test(p);
+  return p.length > 1;
+}
 const cleanUrl = u => { try { const x = new URL(String(u)); return x.protocol === 'https:' && x.hostname.includes('.') && !x.username && !x.password ? x.href : null; } catch { return null; } };
 const vividId = u => { const m = /vividseats\.com\/.*production\/(\d{3,12})/i.exec(String(u || '')); return m ? m[1] : null; };
 const siteFromUrl = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
@@ -105,6 +122,7 @@ async function lookup(key, e, needPrimary, needVivid, fetchFn, provider) {
     const u = cleanUrl(a.primary_url);
     if (!u) out.note = 'no primary page given';
     else if (RESALE.test(u)) out.note = 'that was a resale site';
+    else if (!isEventPage(u)) out.note = 'that was an artist or listing page, not one show';
     else if (a.primary_date !== e.day) out.note = 'date did not match';
     else if (!(await alive(u, fetchFn))) out.note = 'page did not load';
     else out.primary = { url: u, site: siteFromUrl(u) };
@@ -116,4 +134,4 @@ async function lookup(key, e, needPrimary, needVivid, fetchFn, provider) {
   return out;
 }
 
-module.exports = { lookup, parseAnswer, cleanUrl, vividId, RESALE };
+module.exports = { lookup, parseAnswer, cleanUrl, vividId, RESALE, isEventPage };

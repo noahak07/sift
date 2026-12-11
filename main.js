@@ -58,6 +58,10 @@ function loadState() {
   for (const k of S.known || []) if (bad(k.url)) k.url = '';
   for (const e of S.events || []) if (e.url && !e.urlFallback) { const s = L.siteFromUrl(e.url); if (s) e.site = s; }
   for (const e of S.upcoming || []) if (bad(e.url)) e.url = '';
+  // Take back AI answers that were an artist, venue or home page instead of the one show, and let the helper try those shows again.
+  S.details = S.details || {};
+  for (const e of S.events || []) if (e.siteHow === 'ai' && e.url && !AI.isEventPage(e.url)) { e.url = ''; e.urlFallback = false; e.site = 'Unknown'; e.siteHow = ''; if (S.details[e.id]) delete S.details[e.id].aiTried; }
+  S.known = (S.known || []).filter(k => !(k.how === 'ai' && k.url && !AI.isEventPage(k.url)));
   if (!(o.settings || {}).allShows) { S.settings.deepCount = 0; S.settings.salesCount = 0; S.settings.linkCount = 0; S.settings.allShows = 1; }
 }
 let saveTimer = null;
