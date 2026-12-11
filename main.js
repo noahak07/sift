@@ -222,6 +222,20 @@ async function autoSignIn(which) {
   finally { if (w && !w.isDestroyed()) w.destroy(); }
 }
 
+// Whenever DataIQ or TicketMetric drops you back to "Sign in needed", sign back in by itself with the remembered login (at most once every 3 minutes per site).
+const authTry = {}; let authBusy = false;
+async function authTick() {
+  if (authBusy || quitting) return;
+  for (const which of ['dataiq', 'tm']) {
+    if (rt.accounts[which] !== 'out') continue;
+    const c = readCreds()[which]; if (!c || !c.u || !c.p) continue;
+    if (Date.now() - ((authTry[which] || {}).at || 0) < 3 * 60e3) continue;
+    authTry[which] = { at: Date.now() }; authBusy = true;
+    try { await autoSignIn(which); } finally { authBusy = false; }
+  }
+}
+setInterval(authTick, 20e3); setTimeout(authTick, 12e3);
+
 // Is TicketMetric still signed in? It only allows one session, so signing in somewhere else logs Sift out.
 async function checkTm() {
   let w = null;
@@ -648,6 +662,31 @@ async function askTick() {
   } finally { bg.asking = false; }
 }
 setInterval(verifyTick, 5000);
+// Ticket pages looked up by Claude in the chat arrive as files named claude-links-*.json in Sift's data folder. Each one is checked the same way as the AI helper's answers, then renamed to .done.
+function importLinks() {
+  let names = []; try { names = fs.readdirSync(app.getPath('userData')).filter(n => /^claude-links.*\.json$/.test(n)); } catch { return; }
+  for (const n of names) {
+    const f = path.join(app.getPath('userData'), n); let rows = [];
+    try { const j = JSON.parse(fs.readFileSync(f, 'utf8')); rows = Array.isArray(j) ? j : (j.links || []); } catch { continue; }
+    let set = 0;
+    for (const r of rows) {
+      const u = AI.cleanUrl(r.url); if (!u || AI.RESALE.test(u) || !AI.isEventPage(u)) continue;
+      const key = L.artistKey(r.name || '');
+      let c = S.events.filter(e => e.day === r.day && L.artistKey(e.name) === key);
+      if (c.length > 1 && r.venue) { const v = L.norm(r.venue); const w = c.filter(e => { const x = L.norm(e.venue); return x === v || x.includes(v) || v.includes(x); }); if (w.length) c = w; }
+      for (const e of c) {
+        if (e.url && !e.urlFallback && e.siteHow !== 'ai' && e.siteHow !== 'venue' && e.siteHow !== 'id') continue; // never replace a page TicketMetric confirmed
+        e.url = u; e.urlFallback = false; e.site = L.siteName(L.siteFromUrl(u)) || L.siteFromUrl(u) || 'Other'; e.siteHow = 'ai'; set++;
+        mergeKnown([{ name: e.name, venue: e.venue, city: e.city, day: e.day, site: e.site, url: u }]);
+        const k = S.known.find(x => x.url === u); if (k) k.how = 'ai';
+      }
+    }
+    try { fs.renameSync(f, f.replace(/\.json$/, '') + '.done'); } catch { /* leave it */ }
+    log('import links', n, rows.length + ' rows,', set + ' shows set');
+    if (set) { retag(); save(); push(); }
+  }
+}
+setInterval(importLinks, 30e3); setTimeout(importLinks, 6000);
 // Ticketmaster's free API: exact pages for Ticketmaster shows, and a check that DataIQ's Ticketmaster ids point at the right show.
 const tmDay = () => { const t = new Date().toISOString().slice(0, 10); if (S.tmapi.day !== t) S.tmapi = { day: t, n: 0, found: 0 }; return S.tmapi; };
 let tmBusy = false, tmPause = 0, tmNote = false;
