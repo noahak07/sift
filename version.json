@@ -1,5 +1,5 @@
 {
- "version": "1.0.33",
+ "version": "1.0.34",
  "files": [
   {
    "path": "ai.js",
@@ -19,11 +19,11 @@
   },
   {
    "path": "main.js",
-   "sha256": "4731190686b914e9fcb55f3dc804cfafdfb5df79440b9c12b6da5d9af8d787a2"
+   "sha256": "e8b346cf4390ba5fd433371221163a50c6b09c1339d3bd1089079f8c2debf178"
   },
   {
    "path": "package.json",
-   "sha256": "63e3d461f5a11415dd046fe4dd2c14c3194036054949b9e1eb920e3ebc097a6b"
+   "sha256": "f3d790d42e8052c9a2fa2b6e6633badbe207c1965c22c00dc45f548c6bc25db3"
   },
   {
    "path": "preload.js",
@@ -46,16 +46,32 @@
    "sha256": "4465a5d2170e3f291ea1d9e81404d6ba82d3285dfb3fd33e46b40def2f8f2b21"
   },
   {
+   "path": "web.js",
+   "sha256": "dc4a357cf3b838314785819720c772dc1e334f53c4e2cc4b39b157645d63e165"
+  },
+  {
    "path": "ui/index.html",
    "sha256": "c618794d715699d2f39ea84091ec2979591715b8f277b227167addd236641b6c"
   },
   {
    "path": "ui/ui.css",
-   "sha256": "c3caecd261da12906c692e579c4d6dd5a209b4c15da16c195328e2ea0b7f705b"
+   "sha256": "2b1811b1031a199b22d729dd1c4e23196b83f46550f6035d9f7ba4ca5b58a6db"
   },
   {
    "path": "ui/ui.js",
-   "sha256": "236b69cbe1da94b201fae8dd2fe731a5a9c420dead4ef33f57f4bb4c0c95a5b6"
+   "sha256": "43df26da40367cfa80f4c41eb767453027e22cb0c861ee98ae334f682b8185c1"
+  },
+  {
+   "path": "web/app.js",
+   "sha256": "4bb8b6a1522f583f3b26f9707c72d7d19b2ce5a8a2fe0fef68b190a9e95e55ea"
+  },
+  {
+   "path": "web/index.html",
+   "sha256": "2eb1c37ff1d4ab8bf4f8a2046f1a17be432f43fc25c73270f39655d76296c2a7"
+  },
+  {
+   "path": "web/style.css",
+   "sha256": "0e7387695d627234c99e81db133a59140d55101c5cbc7ad102753fa4f8c169a4"
   }
  ]
 }

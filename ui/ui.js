@@ -187,9 +187,12 @@ function soonGroups(list) {
 const salesMatch = (s, f) => (!f.section || String(s.section || '').toLowerCase().includes(f.section.toLowerCase().trim())) && (!f.row || String(s.row || '').toLowerCase().includes(f.row.toLowerCase().trim())) && (!f.qty || String(s.qty) === f.qty);
 const salesBody = (all, f) => { const rows = all.filter(s => salesMatch(s, f)); return { rows, html: rows.map(s => `<tr><td>${esc(s.date)}</td><td>${esc(s.section)}</td><td>${esc(s.row)}</td><td>${s.qty}</td><td>${usd(s.price)}</td></tr>`).join('') || '<tr><td colspan="5" class="hint">No sales match.</td></tr>' }; };
 const salesCount = (rows, all, d) => `${num(rows.length)} of ${num(all.length)}${d.salesTotal > all.length ? ' (newest ' + num(all.length) + ' of ' + num(d.salesTotal) + ')' : ''}`;
+// The newest TicketMetric sales fill the middle of every card by themselves. The Hide button on the card closes it for that show.
+const salesIsOpen = id => ui.salesOpen[id] !== false;
 function salesPanel(e) {
   const d = S.details[e.id] || {};
-  if (!ui.salesOpen[e.id] || !d.sales || !d.sales.length) return '';
+  if (!salesIsOpen(e.id)) return '';
+  if (!d.sales || !d.sales.length) return d.salesNote ? `<div class="salesbox empty"><div class="sbhead"><b>Individual sales</b></div><span class="hint">TicketMetric: ${esc(d.salesNote)}.</span></div>` : '';
   const f = ui.salesF[e.id] || {}, all = d.sales, b = salesBody(all, f);
   const qtys = [...new Set(all.map(s => String(s.qty)))].sort((x, y) => x - y);
   const active = f.section || f.row || f.qty;
@@ -224,13 +227,24 @@ function detailBody(e) {
   if (d.zones && d.zones.data) h += `<h3>DataIQ totals: ${num(d.zones.data.total && d.zones.data.total.qty)} sold (pulled ${esc(new Date(d.zones.pulledAt).toLocaleString())})</h3><div class="scroll"><table><tr><th>Zone</th><th>Sold</th><th>Average price</th></tr>` +
     d.zones.data.zones.map(z => `<tr><td>${esc(z.name)}</td><td>${num(z.qty)}</td><td>${usd(z.atp)}</td></tr>`).join('') + '</table></div>';
   if (d.sales && d.sales.length) {
-    const open = ui.salesOpen[e.id];
+    const open = salesIsOpen(e.id);
     h += `<div class="btns" style="justify-content:flex-start;margin-top:10px"><button data-act="toggleSales">${open ? 'Hide' : 'Show'} individual sales (${num(d.sales.length)}${d.salesTotal > d.sales.length ? ' of ' + num(d.salesTotal) : ''})</button></div>`;
     } else if (d.salesNote) h += `<p class="hint">TicketMetric: ${esc(d.salesNote)}.</p>`;
   return h;
 }
 
 /* ---------- settings ---------- */
+
+function webHtml() {
+  const s = S.settings, w = S.runtime.web || {}, msg = (ui.webMsg || '');
+  const mode = s.web || 'off';
+  const state = w.running ? `On. Open ${(w.urls || []).map(x => `<code>${esc(x)}</code>`).join(' or ')}` : w.error ? `<b style="color:var(--warn,#fbbf24)">${esc(w.error)}</b>` : 'Off';
+  return `<div class="field"><span>Website<small>${state}${mode === 'lan' ? '<br>Other devices on your Wi-Fi can open it. Away from home it only works if you set up a tunnel.' : ''}</small></span>
+    <span class="acct"><select id="wmode">${[['off', 'Off'], ['local', 'This PC only'], ['lan', 'Any device on my network']].map(([v, t]) => `<option value="${v}" ${mode === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
+    <input id="wport" type="number" min="1024" max="65535" value="${+s.webPort || 8787}" style="width:80px" title="Port"><button data-act="webApply">Apply</button></span></div>
+  <div class="field"><span>Master login<small>${w.master ? 'Master username is <b>' + esc(w.master) + '</b>. ' + (w.people || 0) + ' other ' + ((w.people || 0) === 1 ? 'person has' : 'people have') + ' a login. Sign in to the website as master to add or remove people.' : 'Set this first. It is the only login that can add people.'}${msg ? '<br><b style="color:var(--warn,#fbbf24)">' + esc(msg) + '</b>' : ''}</small></span>
+    <span class="acct"><input id="wmu" type="text" placeholder="Master username" value="${esc(w.master || '')}" autocomplete="off" spellcheck="false" style="width:140px"><input id="wmp" type="password" placeholder="${w.master ? 'New password' : 'Password (8+)'}" autocomplete="new-password" style="width:140px"><button data-act="webMaster">${w.master ? 'Change' : 'Save'}</button></span></div>`;
+}
 function settingsHtml() {
   const s = S.settings, a = S.runtime.accounts;
   const num_ = (k, label, hint) => `<div class="field"><span>${label}${hint ? `<small>${hint}</small>` : ''}</span><input type="number" min="0" data-set="${k}" value="${s[k]}"></div>`;
@@ -241,6 +255,8 @@ function settingsHtml() {
     ${sv[k] ? `<span class="acct"><button data-act="forgetLogin" data-which="${k}">Forget</button></span>` : `<span class="acct"><input id="lu-${k}" type="text" placeholder="Username or email" autocomplete="off" spellcheck="false" style="width:170px"><input id="lp-${k}" type="password" placeholder="Password" autocomplete="off" style="width:130px"><button data-act="saveLogin" data-which="${k}">Save</button></span>`}</div>`;
   return `<div class="dialog"><div class="dhead"><h2>Settings</h2><button data-act="closeSettings">Done</button></div>
     <h3>Accounts</h3>${acct('dataiq', 'DataIQ')}${acct('tm', 'TicketMetric')}<div class="field"><span>Shows On Sale<small>${a.sos === 'ok' ? 'Signed in. Sift reads today\'s US and Canada public on-sales.' : 'Sign in yourself once (it has a CAPTCHA). Sift then keeps the session.'}</small></span><span class="acct"><button data-act="signin" data-which="sos">${a.sos === 'ok' ? 'Sign in again' : 'Sign in'}</button><button data-act="signout" data-which="sos">Sign out</button></span></div>
+    <div class="field"><span>Remember Shows On Sale login<small>${sv.sos ? 'Saved for ' + esc(sv.sos) + '. The sign-in window fills it in. You only solve the CAPTCHA and press Sign in.' : 'Fills in your username and password when the sign-in window opens. Encrypted by Windows and kept on this PC only.'}${ui.loginMsg && ui.loginMsg.sos ? '<br><b style="color:var(--warn,#fbbf24)">' + esc(ui.loginMsg.sos) + '</b>' : ''}</small></span>
+    ${sv.sos ? '<span class="acct"><button data-act="forgetLogin" data-which="sos">Forget</button></span>' : '<span class="acct"><input id="lu-sos" type="text" placeholder="Username or email" autocomplete="off" spellcheck="false" style="width:170px"><input id="lp-sos" type="password" placeholder="Password" autocomplete="off" spellcheck="false" style="width:130px"><button data-act="saveLogin" data-which="sos">Save</button></span>'}</div>
     <p class="hint">Signing in with the button opens the site's own page. Saving a login is optional and only lets Sift sign back in for you.</p>
     <h3>Ticketmaster API (free)</h3>
     <div class="field"><span>Ticketmaster API key<small>${sv.tmapi ? 'Saved on this PC, encrypted by Windows. Sift is checking Ticketmaster pages in the background.' : 'Free from developer.ticketmaster.com. Paste the Consumer Key only. It finds the exact Ticketmaster page for each show and fixes wrong ones. Up to about 4,700 lookups a day.'}${ui.loginMsg && ui.loginMsg.tmapi ? '<br><b style="color:var(--warn,#fbbf24)">' + esc(ui.loginMsg.tmapi) + '</b>' : ''}</small></span>
@@ -257,6 +273,8 @@ function settingsHtml() {
     ${num_('deepCount', 'Shows checked on Vivid', '0 = every show')}${num_('linkCount', 'Shows to find ticket pages for', '0 = every show. Looks up the AXS, Dice and other buy links')}${num_('autoPull', 'Fresh DataIQ section pulls', 'About a minute each and uses your DataIQ allowance. 0 = every show')}
     <h3>Which ticket sites to identify</h3>
     <div class="field"><span>${Object.keys(s.lists).map(m => `<label class="chk" style="display:inline-flex;margin-right:14px"><input type="checkbox" data-list="${esc(m)}" ${s.lists[m] ? 'checked' : ''}> ${esc(m)}</label>`).join('')}</span></div>
+    <h3>Website</h3>
+    ${webHtml()}
     <h3>About</h3>
     <div class="field"><span>Sift version ${esc(S.runtime.version)}<small>${esc(S.runtime.updateNote || 'Updates itself from GitHub')}</small></span><span class="acct"><button data-act="checkUpdate">Check for updates</button><button data-act="openLog">Open log</button></span></div>
     <h3>Automatic scans</h3>
@@ -377,10 +395,12 @@ document.addEventListener('click', async e => {
     case 'saveAiKey': { const k = $('#ak'); const r = await call('saveAiKey', k && k.value); if (k) k.value = ''; ui.loginMsg = r === 'ok' ? {} : { anthropic: r }; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); $('#modal').innerHTML = settingsHtml(); return render(); }
     case 'saveTmKey': { const k = $('#tk'); const r = await call('saveTmKey', k && k.value); if (k) k.value = ''; ui.loginMsg = r === 'ok' ? {} : { tmapi: r }; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); $('#modal').innerHTML = settingsHtml(); return render(); }
     case 'forgetTmKey': ui.loginMsg = {}; await call('forgetTmKey'); $('#modal').innerHTML = settingsHtml(); return render();
+    case 'webApply': { const r = await call('webSet', $('#wmode').value, $('#wport').value); ui.webMsg = r === 'ok' ? '' : r; $('#modal').innerHTML = settingsHtml(); return render(); }
+    case 'webMaster': { const p = $('#wmp'); const r = await call('webMaster', $('#wmu').value, p && p.value); if (p) p.value = ''; ui.webMsg = r === 'ok' ? '' : r; $('#modal').innerHTML = settingsHtml(); return render(); }
     case 'forgetAiKey': ui.loginMsg = {}; await call('forgetAiKey'); $('#modal').innerHTML = settingsHtml(); return render();
     case 'more': ui.limit += 40; return render();
     case 'clearSales': ui.salesF[id] = {}; return render();
-    case 'toggleSales': ui.salesOpen[id] = !ui.salesOpen[id]; return render();
+    case 'toggleSales': ui.salesOpen[id] = !salesIsOpen(id); return render();
     case 'csv': return call('saveCsv', csvText());
     case 'watch': S.watch[id] ? delete S.watch[id] : S.watch[id] = true; ver++; render(); return call('watch', id);
     case 'check': case 'pull': case 'find': return call(act, id);

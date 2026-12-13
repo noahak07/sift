@@ -127,6 +127,7 @@ td.good { color:var(--good); } td.bad { color:var(--bad); } td.mid { color:var(-
 .salesbox th, .salesbox td { padding:3px 8px 3px 0; text-align:left; white-space:nowrap; }
 .salesbox td:first-child, .salesbox th:first-child { padding-left:2px; }
 .salesbox thead th { position:sticky; top:0; background:#0f1722; z-index:1; color:var(--muted,#9aa7b8); font-size:11px; font-weight:600; }
+.salesbox.empty { min-height:0; align-self:flex-start; flex:0 1 260px; }
 @media (max-width:1300px) { .card { flex-wrap:wrap; } .salesbox { flex:1 1 100%; max-width:none; order:5; } }
 
 .alltbl { max-height:none; overflow:auto; }

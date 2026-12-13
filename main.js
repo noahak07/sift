@@ -7,6 +7,7 @@ const src = require('./sources.js');
 const { ticketmetric } = require('./tm.js');
 const updater = require('./update.js');
 const AI = require('./ai.js');
+const WEB = require('./web.js');
 const TMAPI = require('./tmapi.js');
 const VERSION = require('./package.json').version;
 
@@ -24,7 +25,7 @@ const DEFAULTS = {
   fee: 3, cushion: 10, minDays: 14, min7: 10, bigName: 5000, hideBig: true, nosport: false,
   aiOn: true, aiDaily: 150, deepCount: 0, salesCount: 0, autoPull: 3, linkCount: 0, allShows: 1, // 0 means every show
   lists: { AXS: true, SeatGeek: true, Dice: true, AdmitOne: true, 'Primary Others': true, Ticketmaster: false },
-  everyHours: 0, startWithWindows: false, notify: true
+  everyHours: 0, startWithWindows: false, notify: true, web: 'off', webPort: 8787
 };
 const NUMERIC = ['fee', 'cushion', 'minDays', 'min7', 'bigName', 'deepCount', 'salesCount', 'autoPull', 'linkCount', 'aiDaily', 'everyHours'];
 const BOOLEAN = ['aiOn', 'hideBig', 'nosport', 'startWithWindows', 'notify'];
@@ -82,14 +83,18 @@ function pushRt() {
 // Background helpers touch many shows, and sending the whole list to the window each time makes it stutter, so they batch their updates.
 let bgTimer = null;
 const pushBg = () => { if (bgTimer) return; bgTimer = setTimeout(() => { bgTimer = null; push(); }, 8000); };
+// While a scan runs the whole list changes constantly, and sending it every second makes the window crawl. During a scan it goes out at most every 15 seconds,
+// except for a few seconds after you click something yourself, so your own actions still show up straight away.
+let lastPush = 0, lastUser = 0;
 function push() {
   if (pushTimer) return;
+  const gap = rt.active && Date.now() - lastUser > 5000 ? 15000 : 0;
   pushTimer = setTimeout(() => {
-    pushTimer = null;
+    pushTimer = null; lastPush = Date.now();
     if (win && !win.isDestroyed()) win.webContents.send('state', snapshot());
-  }, 250);
+  }, Math.max(250, lastPush + gap - Date.now()));
 }
-const runtimeSnap = () => ({ active: rt.active, text: rt.text, pct: rt.pct, sources: rt.sources, accounts: rt.accounts, error: rt.error, busy: rt.busy, saved: savedNames(), version: VERSION, update: rt.update || '', updateNote: rt.updateNote || '' });
+const runtimeSnap = () => ({ web: site ? site.status() : null, active: rt.active, text: rt.text, pct: rt.pct, sources: rt.sources, accounts: rt.accounts, error: rt.error, busy: rt.busy, saved: savedNames(), version: VERSION, update: rt.update || '', updateNote: rt.updateNote || '' });
 // Individual sales live in their own file and are sent to the window only for the cards it is showing right now.
 const salesFile = () => path.join(app.getPath('userData'), 'sales.json');
 let SALES = {}, salesTimer = null, salesDirty = false, want = new Set();
@@ -154,6 +159,13 @@ function signIn(which) {
   w.webContents.setUserAgent(UA);
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   w.loadURL(cfg.url).catch(() => {});
+  // Shows On Sale has a CAPTCHA, so a remembered login only fills in the username and password. You solve the CAPTCHA and press Sign in yourself.
+  if (which === 'sos') {
+    const c = readCreds().sos;
+    if (c && c.u && c.p) w.webContents.on('did-finish-load', () => {
+      try { if (/\/login/.test(new URL(w.webContents.getURL()).pathname)) w.webContents.executeJavaScript(`(${fillLogin.toString()})(${JSON.stringify(c.u)}, ${JSON.stringify(c.p)}, false)`, true).catch(() => {}); } catch { /* window closed */ }
+    });
+  }
   const check = async () => {
     if (w.isDestroyed()) return;
     let ok = false;
@@ -191,10 +203,10 @@ function writeCreds(o) {
   savedCache = null;
 }
 let savedCache = null;
-const savedNames = () => { if (!savedCache) { const c = readCreds(); savedCache = { dataiq: (c.dataiq && c.dataiq.u) || '', tm: (c.tm && c.tm.u) || '', anthropic: c.anthropic ? 'API key' : '', gemini: c.gemini ? 'API key' : '', tmapi: c.tmapi ? 'API key' : '' }; } return savedCache; };
+const savedNames = () => { if (!savedCache) { const c = readCreds(); savedCache = { dataiq: (c.dataiq && c.dataiq.u) || '', tm: (c.tm && c.tm.u) || '', sos: (c.sos && c.sos.u) || '', anthropic: c.anthropic ? 'API key' : '', gemini: c.gemini ? 'API key' : '', tmapi: c.tmapi ? 'API key' : '' }; } return savedCache; };
 
 // Fills in the site's own sign-in form inside the page, the way a person would. Runs in the page, so the password never goes anywhere else.
-async function fillLogin(u, p) {
+async function fillLogin(u, p, submit = true) {
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const vis = e => e && e.offsetParent !== null && !e.disabled;
   const setv = (el, v) => { el.focus(); const d = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value'); d.set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
@@ -206,6 +218,7 @@ async function fillLogin(u, p) {
     if (user && user.value !== u) setv(user, u);
     if (pw) setv(pw, p);
     await sleep(300);
+    if (!submit) return !!(pw || user);
     const btn = [...document.querySelectorAll('button,input[type=submit]')].find(b => vis(b) && /sign.?in|log.?in|continue|next|submit/i.test(b.textContent || b.value || '')) || document.querySelector('button[type=submit]');
     if (btn) btn.click(); else ((pw || user).form || {}).requestSubmit && (pw || user).form.requestSubmit();
     await sleep(2500);
@@ -420,8 +433,11 @@ function resolveRedirect(first) {
 }
 const sosStat = { day: '', n: 0, found: 0 }, sosCache = new Map();
 const shareWords = (a, b) => { const A = new Set(L.norm(a).split(' ').filter(Boolean)), B = new Set(L.norm(b).split(' ').filter(Boolean)); let k = 0; for (const t of A) if (B.has(t)) k++; return k / Math.max(1, Math.min(A.size, B.size)); };
+// Looking up ticket pages on Shows On Sale only happens overnight, from 1 AM until 7 AM on this PC's clock, so it stays out of the way (and out of the one-connection limit) in the daytime.
+const inFindHours = () => { const h = new Date().getHours(); return h >= 1 && h < 7; };
 async function sosFindTick() {
   if (sosBusy || quitting || rt.accounts.sos !== 'ok') return;
+  if (!inFindHours() && !process.env.SIFT_TEST) return;
   const day = new Date().toLocaleDateString('en-CA'); if (sosStat.day !== day) Object.assign(sosStat, { day, n: 0, found: 0 });
   const tried = id => { const d = S.details[id]; return d && d.sosTried && Date.now() - d.sosTried < 7 * 864e5; };
   const cand = picks().filter(e => (!e.url || e.urlFallback) && !tried(e.id)).slice(0, 120);
@@ -539,7 +555,7 @@ async function tmParallel(w, events, salePages, size, onPart) {
 }
 
 /* ---------- individual sales for every upcoming show (DataIQ and TicketMetric-only) ---------- */
-const SALES_WINS = 5, SALES_BATCH = 6;
+const SALES_WINS = 4, SALES_BATCH = 6;
 function salesTargets() {
   const from = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
   const real = S.events.filter(e => !L.isParking(e.name) && e.day >= from);
@@ -950,6 +966,33 @@ const logosReady = (async () => {
   return logos;
 })().catch(() => ({}));
 
+
+/* ---------- the website ---------- */
+// One page with every pick, behind a login. The data is packed once every 15 seconds, so visitors never slow the scan down.
+let site = null, webMemo = { t: 0, v: null };
+const MON = 'janfebmaraprmayjunjulaugsepoctnovdec';
+function saleStamp(s) {
+  const m = String(s || '').match(/(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* (\d{1,2}),? (\d{1,2}):(\d{2}) ?(AM|PM)/i);
+  if (!m) return NaN;
+  const now = new Date();
+  return new Date(now.getFullYear(), MON.indexOf(m[1].toLowerCase()) / 3, +m[2], (+m[3] % 12) + (/pm/i.test(m[5]) ? 12 : 0), +m[4]).getTime();
+}
+function webData() {
+  if (webMemo.v && Date.now() - webMemo.t < 15000) return webMemo.v;
+  const ok = u => (/^https:\/\//.test(u || '') && !/ticketmaster\.com\/event\/Z/i.test(u)) ? u : '';
+  const list = picks().map(e => { const d = S.details[e.id] || {}; return { id: e.id, ak: L.artistKey(e.name), n: e.name, v: e.venue, c: e.city, st: e.state, d: e.day, sc: e.score, cat: L.catOf(e), how: e.siteHow, li: e.listed, atp: e.atp, gi: e.getin, s7: e.s7, cap: e.cap,
+    why: (e.why || []).slice(0, 3), warn: (e.warn || []).slice(0, 2), u: ok(e.url), sold: d.salesTotal != null ? d.salesTotal : null }; });
+  const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+  const onsale = ((S.onsale && S.onsale.rows) || []).map(u => ({ u, t: saleStamp(u.sale) })).filter(x => x.t >= d0.getTime() && x.t < d0.getTime() + 864e5 && !L.isParking(x.u.name) && !S.hiddenArtists[L.artistKey(x.u.name)])
+    .map(({ u, t }) => ({ id: 'up|' + u.day + '|' + L.norm(u.venue) + '|' + L.artistKey(u.name), ak: L.artistKey(u.name), n: u.name, v: u.venue, c: u.city, d: u.day, cap: u.cap, sc: u.score, why: (u.why || []).slice(0, 3), kind: u.kind, big: !!u.big, t, u: ok(u.url) }));
+  const v = site.pack({ updated: S.lastScan || 0, onsaleAt: (S.onsale && S.onsale.at) || 0, picks: list, onsale });
+  webMemo = { t: Date.now(), v }; return v;
+}
+async function webApply() {
+  if (!site) return;
+  await site.start(S.settings.web, S.settings.webPort); webMemo = { t: 0, v: null }; push();
+}
+
 const actions = {
   logos: () => logosReady,
   saveAiKey: key => {
@@ -996,7 +1039,7 @@ const actions = {
     signIn(which);
   },
   saveLogin: (which, user, pass) => {
-    if (which !== 'dataiq' && which !== 'tm') return 'bad';
+    if (which !== 'dataiq' && which !== 'tm' && which !== 'sos') return 'bad';
     user = String(user || '').trim(); pass = String(pass || '');
     if (!user || !pass || user.length > 200 || pass.length > 500) return 'Type both the username and the password.';
     try { const c = readCreds(); c[which] = { u: user, p: pass }; writeCreds(c); } catch (e) { return e.message; }
@@ -1021,6 +1064,12 @@ const actions = {
     if (key === 'startWithWindows') app.setLoginItemSettings({ openAtLogin: !!v });
     save(); push();
   },
+  webSet: async (mode, port) => {
+    S.settings.web = ['off', 'local', 'lan'].includes(mode) ? mode : 'off';
+    const p = Math.round(Number(port)); S.settings.webPort = p >= 1024 && p <= 65535 ? p : 8787;
+    save(); await webApply(); return site.status().error || 'ok';
+  },
+  webMaster: async (user, pass) => { const r = await site.setMaster(user, pass); push(); return r; },
   setList: (name, v) => { if (name in S.settings.lists) { S.settings.lists[name] = !!v; save(); push(); } },
   open: url => { const u = safeHttps(url); if (u) shell.openExternal(u); },
   saveCsv: async text => {
@@ -1049,6 +1098,7 @@ function showWindow() { if (!win) createWindow(); win.show(); win.focus(); }
 ipcMain.handle('state', e => (win && e.sender === win.webContents ? snapshot() : null));
 ipcMain.handle('call', async (e, name, args) => {
   if (!win || e.sender !== win.webContents || !Object.prototype.hasOwnProperty.call(actions, name) || !Array.isArray(args)) return null;
+  if (name !== 'want' && name !== 'logos') lastUser = Date.now();
   return actions[name](...args);
 });
 
@@ -1062,11 +1112,13 @@ async function checkUpdate() {
 function restartForUpdate() { if (rt.active) return; quitting = true; saveNow(); saveSalesNow(); app.relaunch(); app.exit(0); }
 
 app.on('second-instance', showWindow);
-app.on('before-quit', () => { quitting = true; saveNow(); saveSalesNow(); });
+app.on('before-quit', () => { quitting = true; saveNow(); saveSalesNow(); if (site) site.stop(); });
 app.on('window-all-closed', () => { if (quitting || S.settings.everyHours <= 0) app.quit(); });
 
 app.whenReady().then(async () => {
   loadState(); loadSales();
+  site = WEB.create({ file: path.join(app.getPath('userData'), 'web.json'), getData: webData, log });
+  webApply();
   for (const k of Object.keys(PART)) ses(k);
   if (process.env.SIFT_TEST_COOKIES) {
     for (const [which, name] of [['dataiq', 'sess'], ['tm', 'tm'], ['sos', 'sos']]) {
