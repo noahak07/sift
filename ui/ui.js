@@ -237,11 +237,13 @@ function detailBody(e) {
 
 function webHtml() {
   const s = S.settings, w = S.runtime.web || {}, msg = (ui.webMsg || '');
-  const mode = s.web || 'off';
+  const mode = s.web || 'off', t = S.runtime.tunnel || { state: 'off' };
   const state = w.running ? `On. Open ${(w.urls || []).map(x => `<code>${esc(x)}</code>`).join(' or ')}` : w.error ? `<b style="color:var(--warn,#fbbf24)">${esc(w.error)}</b>` : 'Off';
   return `<div class="field"><span>Website<small>${state}${mode === 'lan' ? '<br>Other devices on your Wi-Fi can open it. Away from home it only works if you set up a tunnel.' : ''}</small></span>
     <span class="acct"><select id="wmode">${[['off', 'Off'], ['local', 'This PC only'], ['lan', 'Any device on my network']].map(([v, t]) => `<option value="${v}" ${mode === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
     <input id="wport" type="number" min="1024" max="65535" value="${+s.webPort || 8787}" style="width:80px" title="Port"><button data-act="webApply">Apply</button></span></div>
+    <div class="field"><span>Public link<small>${t.state === 'on' ? 'Anyone with this link can reach the sign-in page, and only people you added get in: <code>' + esc(t.url) + '</code><br>The link changes each time Sift restarts, so send people the new one.' : t.state === 'starting' ? esc(t.note || 'Starting…') : t.state === 'error' ? '<b style="color:var(--warn,#fbbf24)">' + esc(t.note) + '</b>' : 'Gives the website an address on the internet that you can send to people. Needs the website on and a master login. Uses Cloudflare\'s free tunnel, no account needed.'}</small></span>
+    <span class="acct">${t.state === 'on' ? '<button data-act="copyPublic">Copy link</button>' : ''}<button data-act="webPublic" data-on="${t.state === 'off' || t.state === 'error' ? 1 : 0}">${t.state === 'off' || t.state === 'error' ? 'Make public link' : 'Turn off'}</button></span></div>
   <div class="field"><span>Master login<small>${w.master ? 'Master username is <b>' + esc(w.master) + '</b>. ' + (w.people || 0) + ' other ' + ((w.people || 0) === 1 ? 'person has' : 'people have') + ' a login. Sign in to the website as master to add or remove people.' : 'Set this first. It is the only login that can add people.'}${msg ? '<br><b style="color:var(--warn,#fbbf24)">' + esc(msg) + '</b>' : ''}</small></span>
     <span class="acct"><input id="wmu" type="text" placeholder="Master username" value="${esc(w.master || '')}" autocomplete="off" spellcheck="false" style="width:140px"><input id="wmp" type="password" placeholder="${w.master ? 'New password' : 'Password (8+)'}" autocomplete="new-password" style="width:140px"><button data-act="webMaster">${w.master ? 'Change' : 'Save'}</button></span></div>`;
 }
@@ -259,7 +261,7 @@ function settingsHtml() {
     ${sv.sos ? '<span class="acct"><button data-act="forgetLogin" data-which="sos">Forget</button></span>' : '<span class="acct"><input id="lu-sos" type="text" placeholder="Username or email" autocomplete="off" spellcheck="false" style="width:170px"><input id="lp-sos" type="password" placeholder="Password" autocomplete="off" spellcheck="false" style="width:130px"><button data-act="saveLogin" data-which="sos">Save</button></span>'}</div>
     <p class="hint">Signing in with the button opens the site's own page. Saving a login is optional and only lets Sift sign back in for you.</p>
     <h3>Ticketmaster API (free)</h3>
-    <div class="field"><span>Ticketmaster API key<small>${sv.tmapi ? 'Saved on this PC, encrypted by Windows. Sift is checking Ticketmaster pages in the background.' : 'Free from developer.ticketmaster.com. Paste the Consumer Key only. It finds the exact Ticketmaster page for each show and fixes wrong ones. Up to about 4,700 lookups a day.'}${ui.loginMsg && ui.loginMsg.tmapi ? '<br><b style="color:var(--warn,#fbbf24)">' + esc(ui.loginMsg.tmapi) + '</b>' : ''}</small></span>
+    <div class="field"><span>Ticketmaster API key<small>${sv.tmapi ? 'Saved on this PC, encrypted by Windows. Sift checks Ticketmaster pages from 1 AM to 7 AM, together with Shows On Sale.' : 'Free from developer.ticketmaster.com. Paste the Consumer Key only. It finds the exact Ticketmaster page for each show and fixes wrong ones. Up to about 4,700 lookups a day.'}${ui.loginMsg && ui.loginMsg.tmapi ? '<br><b style="color:var(--warn,#fbbf24)">' + esc(ui.loginMsg.tmapi) + '</b>' : ''}</small></span>
     ${sv.tmapi ? '<span class="acct"><button data-act="forgetTmKey">Forget key</button></span>' : '<span class="acct"><input id="tk" type="password" placeholder="Consumer Key" autocomplete="off" spellcheck="false" style="width:200px"><button data-act="saveTmKey">Save</button></span>'}</div>
     <h3>AI helper</h3>
     <div class="field"><span>Find missing ticket pages<small>Keeps working in the background. When the normal lookup finds nothing, an AI searches the web for the real ticket page and the Vivid page. Pages are only kept if the date matches and the page loads. Gemini is free (about 500 searches a day). Claude costs about a cent per search. With both keys saved, Sift uses Gemini first and Claude only when Gemini's free allowance is used up.</small></span><input type="checkbox" data-set="aiOn" ${s.aiOn ? 'checked' : ''}></div>
@@ -397,6 +399,8 @@ document.addEventListener('click', async e => {
     case 'forgetTmKey': ui.loginMsg = {}; await call('forgetTmKey'); $('#modal').innerHTML = settingsHtml(); return render();
     case 'webApply': { const r = await call('webSet', $('#wmode').value, $('#wport').value); ui.webMsg = r === 'ok' ? '' : r; $('#modal').innerHTML = settingsHtml(); return render(); }
     case 'webMaster': { const p = $('#wmp'); const r = await call('webMaster', $('#wmu').value, p && p.value); if (p) p.value = ''; ui.webMsg = r === 'ok' ? '' : r; $('#modal').innerHTML = settingsHtml(); return render(); }
+    case 'webPublic': { const r = await call('webPublic', t.dataset.on === '1'); ui.webMsg = r === 'ok' ? '' : ''; $('#modal').innerHTML = settingsHtml(); return render(); }
+    case 'copyPublic': return call('copyPublic');
     case 'forgetAiKey': ui.loginMsg = {}; await call('forgetAiKey'); $('#modal').innerHTML = settingsHtml(); return render();
     case 'more': ui.limit += 40; return render();
     case 'clearSales': ui.salesF[id] = {}; return render();

@@ -19,7 +19,7 @@ function create({ file, getData, log = () => {} }) {
   const sessions = new Map();   // token -> { user, exp }
   const fails = new Map();      // ip -> { n, until }
   const assets = {};
-  let server = null, state = { running: false, mode: 'off', port: 0, error: '' };
+  let publicUrl = '', server = null, state = { running: false, mode: 'off', port: 0, error: '' };
 
   const load = () => { try { const o = JSON.parse(fs.readFileSync(file, 'utf8')); if (o && o.users) store = { offices: {}, ...o }; } catch { /* first run */ } };
   const saveStore = () => { const t = file + '.tmp'; fs.writeFileSync(t, JSON.stringify(store)); fs.renameSync(t, file); };
@@ -159,7 +159,7 @@ function create({ file, getData, log = () => {} }) {
 
     // Everything below is for the master only.
     if (me.role !== 'master') return json(res, 403, { error: 'Only the master login can do that.' });
-    if (req.method === 'GET' && p === '/api/users') return json(res, 200, { users: listUsers(), offices: officeNames() });
+    if (req.method === 'GET' && p === '/api/users') return json(res, 200, { users: listUsers(), offices: officeNames(), publicUrl });
     if (post && p === '/api/users') {
       const name = String(body.user || '').trim().toLowerCase();
       if (!NAME_OK.test(name)) return json(res, 400, { error: 'Pick a username of 2 to 32 letters, numbers, dots, dashes or underscores.' });
@@ -207,7 +207,8 @@ function create({ file, getData, log = () => {} }) {
   const status = () => ({ ...state, master: masterName(), people: Object.values(store.users).filter(u => u.role !== 'master').length,
     urls: state.running ? [`http://localhost:${state.port}`, ...(state.mode === 'lan' ? addresses().map(a => `http://${a}:${state.port}`) : [])] : [] });
   const pack = obj => { const raw = Buffer.from(JSON.stringify(obj)); return { raw, gz: zlib.gzipSync(raw, { level: 6 }) }; };
-  return { start, stop, status, setMaster, pack, listUsers };
+  const setPublicUrl = u => { publicUrl = /^https:\/\/[a-z0-9.-]+$/i.test(u || '') ? u : ''; };
+  return { start, stop, status, setMaster, setPublicUrl, pack, listUsers };
 }
 
 module.exports = { create };

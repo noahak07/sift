@@ -120,7 +120,7 @@ function hiddenView() {
   return [h('div', { class: 'note' }, `Hiding a show or artist hides it for everyone in ${st.office.name}.`), rows.length ? h('table', {}, h('tbody', {}, rows)) : h('div', { class: 'empty' }, 'Nothing hidden.')];
 }
 
-async function loadUsers() { try { const r = await api('/api/users'); st.users = r.users; st.offices = r.offices; } catch (x) { if (x.status === 401) return lost(x); st.msg = x.message; } draw(); }
+async function loadUsers() { try { const r = await api('/api/users'); st.users = r.users; st.offices = r.offices; st.publicUrl = r.publicUrl || ''; } catch (x) { if (x.status === 401) return lost(x); st.msg = x.message; } draw(); }
 function peopleView() {
   const u = h('input', { type: 'text', placeholder: 'Username', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });
   const p = h('input', { type: 'text', placeholder: 'Password (8+ characters)', autocomplete: 'off', spellcheck: 'false' });
@@ -134,7 +134,7 @@ function peopleView() {
       h('button', { onclick: () => { const np = prompt('New password for ' + x.user + ' (8+ characters). Tell them what it is.', gen()); if (np) act(() => api(`/api/users/${x.user}/reset`, { pass: np })); } }, 'Reset password'),
       h('button', { onclick: () => act(() => api(`/api/users/${x.user}/disable`, { disabled: !x.disabled })) }, x.disabled ? 'Let back in' : 'Pause'),
       h('button', { class: 'danger', onclick: () => { if (confirm('Remove ' + x.user + '? They will be signed out right away.')) act(() => api(`/api/users/${x.user}/delete`, {})); } }, 'Remove')]))));
-  return [h('div', { class: 'note' }, 'People you add can see the picks and the on-sale list. People in the same office share what they hide and save. Each login works in one browser at a time: signing in somewhere else signs the other one out.'),
+  return [st.publicUrl ? h('div', { class: 'note' }, 'Public link to send people: ', h('code', {}, st.publicUrl), ' (it changes when Sift restarts)') : null, h('div', { class: 'note' }, 'People you add can see the picks and the on-sale list. People in the same office share what they hide and save. Each login works in one browser at a time: signing in somewhere else signs the other one out.'),
     h('div', { class: 'add' }, u, p, off, h('datalist', { id: 'offices' }, (st.offices || []).map(o => h('option', { value: o }))), h('button', { onclick: () => { p.value = gen(); } }, 'Make a password'),
       h('button', { class: 'pri', onclick: () => { const name = u.value.trim(), pw = p.value, of = off.value; act(async () => { const r = await api('/api/users', { user: name, pass: pw, office: of }); alert('Added. Send them:\nUsername: ' + name.toLowerCase() + '\nPassword: ' + pw); return r; }); } }, 'Add person')),
     st.msg ? h('div', { class: 'err' }, st.msg) : null,

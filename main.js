@@ -1,5 +1,7 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, session, shell, dialog, Notification, Tray, Menu, nativeImage, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, session, shell, dialog, Notification, Tray, Menu, nativeImage, safeStorage, net, clipboard } = require('electron');
+const { spawn, execFile } = require('child_process');
+const { Readable } = require('stream');
 const path = require('path');
 const fs = require('fs');
 const L = require('./lib.js');
@@ -25,7 +27,7 @@ const DEFAULTS = {
   fee: 3, cushion: 10, minDays: 14, min7: 10, bigName: 5000, hideBig: true, nosport: false,
   aiOn: true, aiDaily: 150, deepCount: 0, salesCount: 0, autoPull: 3, linkCount: 0, allShows: 1, // 0 means every show
   lists: { AXS: true, SeatGeek: true, Dice: true, AdmitOne: true, 'Primary Others': true, Ticketmaster: false },
-  everyHours: 0, startWithWindows: false, notify: true, web: 'off', webPort: 8787
+  everyHours: 0, startWithWindows: false, notify: true, web: 'off', webPort: 8787, webPublic: false
 };
 const NUMERIC = ['fee', 'cushion', 'minDays', 'min7', 'bigName', 'deepCount', 'salesCount', 'autoPull', 'linkCount', 'aiDaily', 'everyHours'];
 const BOOLEAN = ['aiOn', 'hideBig', 'nosport', 'startWithWindows', 'notify'];
@@ -94,7 +96,7 @@ function push() {
     if (win && !win.isDestroyed()) win.webContents.send('state', snapshot());
   }, Math.max(250, lastPush + gap - Date.now()));
 }
-const runtimeSnap = () => ({ web: site ? site.status() : null, active: rt.active, text: rt.text, pct: rt.pct, sources: rt.sources, accounts: rt.accounts, error: rt.error, busy: rt.busy, saved: savedNames(), version: VERSION, update: rt.update || '', updateNote: rt.updateNote || '' });
+const runtimeSnap = () => ({ web: site ? site.status() : null, tunnel: { state: tun.state, url: tun.url, note: tun.note }, active: rt.active, text: rt.text, pct: rt.pct, sources: rt.sources, accounts: rt.accounts, error: rt.error, busy: rt.busy, saved: savedNames(), version: VERSION, update: rt.update || '', updateNote: rt.updateNote || '' });
 // Individual sales live in their own file and are sent to the window only for the cards it is showing right now.
 const salesFile = () => path.join(app.getPath('userData'), 'sales.json');
 let SALES = {}, salesTimer = null, salesDirty = false, want = new Set();
@@ -855,10 +857,14 @@ setInterval(importLinks, 30e3); setTimeout(importLinks, 6000);
 // Ticketmaster's free API: exact pages for Ticketmaster shows, and a check that DataIQ's Ticketmaster ids point at the right show.
 const tmDay = () => { const t = new Date().toISOString().slice(0, 10); if (S.tmapi.day !== t) S.tmapi = { day: t, n: 0, found: 0 }; return S.tmapi; };
 let tmBusy = false, tmPause = 0, tmNote = false;
+let tmWait = false;
 async function tmapiTick() {
   if (tmBusy || quitting || Date.now() < tmPause) return;
   const key = (readCreds().tmapi || {}).p;
   if (!key) return;
+  // Runs in the same overnight window as the Shows On Sale link finder (1 AM to 7 AM on this PC), so the two work on the ticket pages together.
+  if (!inFindHours() && !process.env.SIFT_TEST) { if (!tmWait) { tmWait = true; source('Ticketmaster API', 'ok', 'Waiting for 1 AM, then it runs with Shows On Sale until 7 AM'); } return; }
+  tmWait = false;
   const st = tmDay();
   if (st.n >= 4700) { if (!tmNote) { tmNote = true; source('Ticketmaster API', 'ok', `Paused for today: ${st.n} calls used`); } return; }
   tmNote = false;
@@ -967,6 +973,74 @@ const logosReady = (async () => {
 })().catch(() => ({}));
 
 
+
+/* ---------- public link (Cloudflare quick tunnel) ---------- */
+// Gives the website an address on the internet. Cloudflare's own free helper program makes a link like https://something.trycloudflare.com that forwards
+// to the website on this PC. No account is needed. The link changes whenever the helper restarts, so it is shown here and on the website's People page.
+// Sift downloads the helper from Cloudflare's official GitHub release once and only runs it if Windows says it is signed by Cloudflare.
+const tun = { state: 'off', url: '', note: '', proc: null, want: false, tries: 0, timer: null, dl: false };
+const toolsDir = () => path.join(app.getPath('userData'), 'tools');
+const tunnelExe = () => process.env.SIFT_TUNNEL_BIN || path.join(toolsDir(), 'cloudflared.exe');
+const TUNNEL_URL = 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe';
+function signedByCloudflare(file) {
+  if (process.env.SIFT_TUNNEL_BIN) return Promise.resolve(true); // automated tests use a stand-in program
+  if (process.platform !== 'win32') return Promise.resolve(false);
+  return new Promise(res => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$s = Get-AuthenticodeSignature -LiteralPath '${file.replace(/'/g, "''")}'; $s.Status; $s.SignerCertificate.Subject`], { windowsHide: true, timeout: 30000 },
+    (e, out) => { const l = String(out || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean); res(!e && l[0] === 'Valid' && /Cloudflare/i.test(l[1] || '')); }));
+}
+async function ensureTunnelExe() {
+  const exe = tunnelExe();
+  if (fs.existsSync(exe) && await signedByCloudflare(exe)) return exe;
+  if (process.env.SIFT_TUNNEL_BIN) throw new Error('The tunnel helper is missing.');
+  if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('The public link needs 64-bit Windows.');
+  fs.mkdirSync(toolsDir(), { recursive: true });
+  const part = exe + '.part'; tun.dl = true;
+  try {
+    const r = await net.fetch(TUNNEL_URL);
+    if (!r.ok || !r.body) throw new Error('Cloudflare download failed (' + r.status + ').');
+    const total = +r.headers.get('content-length') || 0; let got = 0;
+    const out = fs.createWriteStream(part);
+    await new Promise((resolve, reject) => {
+      const src = Readable.fromWeb(r.body);
+      src.on('data', c => { got += c.length; if (total) { tun.note = 'Downloading the tunnel helper… ' + Math.round(got / total * 100) + '%'; pushRt(); } });
+      src.on('error', reject); out.on('error', reject); out.on('finish', resolve); src.pipe(out);
+    });
+    if (!(await signedByCloudflare(part))) { fs.rmSync(part, { force: true }); throw new Error('The download was not signed by Cloudflare, so Sift deleted it.'); }
+    fs.renameSync(part, exe);
+  } catch (e) { try { fs.rmSync(part, { force: true }); } catch { /* ignore */ } throw e; }
+  finally { tun.dl = false; }
+  return exe;
+}
+function tunnelStop(keepWant) {
+  if (!keepWant) tun.want = false;
+  clearTimeout(tun.timer); tun.timer = null;
+  const p = tun.proc; tun.proc = null;
+  if (p) { try { p.removeAllListeners('exit'); p.kill(); } catch { /* gone */ } }
+  tun.url = ''; if (site) site.setPublicUrl(''); if (!keepWant) { tun.state = 'off'; tun.note = ''; }
+  pushRt();
+}
+async function tunnelStart() {
+  tunnelStop(true); tun.want = true; tun.state = 'starting'; tun.note = 'Starting…'; pushRt();
+  const st = site && site.status();
+  if (!st || !st.running) { tun.state = 'error'; tun.note = 'Turn the website on first.'; tun.want = false; return pushRt(); }
+  if (!st.master) { tun.state = 'error'; tun.note = 'Set the master login first, so only people you add can get in.'; tun.want = false; return pushRt(); }
+  let exe;
+  try { exe = await ensureTunnelExe(); } catch (e) { tun.state = 'error'; tun.note = e.message; tun.want = false; log('tunnel', e.message); return pushRt(); }
+  if (!tun.want) return;
+  const retry = () => { if (!tun.want) return; tunnelStop(true); tun.state = 'starting'; tun.note = 'Reconnecting…'; tun.tries++; tun.timer = setTimeout(tunnelStart, Math.min(60000, 5000 * 2 ** Math.min(tun.tries, 4))); pushRt(); };
+  let p;
+  try { p = spawn(exe, ['tunnel', '--url', 'http://127.0.0.1:' + st.port, '--no-autoupdate'], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { tun.state = 'error'; tun.note = e.message; return pushRt(); }
+  tun.proc = p;
+  const onData = d => {
+    const m = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i.exec(String(d));
+    if (m && !tun.url) { tun.url = m[0]; tun.state = 'on'; tun.note = ''; tun.tries = 0; clearTimeout(tun.timer); site.setPublicUrl(tun.url); log('public link up'); pushRt(); }
+  };
+  p.stdout.on('data', onData); p.stderr.on('data', onData);
+  p.on('error', e => { log('tunnel error', e.message); retry(); });
+  p.on('exit', code => { log('tunnel exited', code); retry(); });
+  tun.timer = setTimeout(() => { if (!tun.url) { log('tunnel gave no link'); retry(); } }, 60000);
+}
+
 /* ---------- the website ---------- */
 // One page with every pick, behind a login. The data is packed once every 15 seconds, so visitors never slow the scan down.
 let site = null, webMemo = { t: 0, v: null };
@@ -990,7 +1064,9 @@ function webData() {
 }
 async function webApply() {
   if (!site) return;
+  tunnelStop(true);
   await site.start(S.settings.web, S.settings.webPort); webMemo = { t: 0, v: null }; push();
+  if (S.settings.webPublic && site.status().running) tunnelStart(); else tunnelStop(!S.settings.webPublic);
 }
 
 const actions = {
@@ -1069,6 +1145,8 @@ const actions = {
     const p = Math.round(Number(port)); S.settings.webPort = p >= 1024 && p <= 65535 ? p : 8787;
     save(); await webApply(); return site.status().error || 'ok';
   },
+  webPublic: async on => { S.settings.webPublic = !!on; save(); if (on) { await tunnelStart(); } else tunnelStop(); push(); return tun.state === 'error' ? tun.note : 'ok'; },
+  copyPublic: () => { if (tun.url) clipboard.writeText(tun.url); },
   webMaster: async (user, pass) => { const r = await site.setMaster(user, pass); push(); return r; },
   setList: (name, v) => { if (name in S.settings.lists) { S.settings.lists[name] = !!v; save(); push(); } },
   open: url => { const u = safeHttps(url); if (u) shell.openExternal(u); },
@@ -1112,7 +1190,7 @@ async function checkUpdate() {
 function restartForUpdate() { if (rt.active) return; quitting = true; saveNow(); saveSalesNow(); app.relaunch(); app.exit(0); }
 
 app.on('second-instance', showWindow);
-app.on('before-quit', () => { quitting = true; saveNow(); saveSalesNow(); if (site) site.stop(); });
+app.on('before-quit', () => { quitting = true; saveNow(); saveSalesNow(); tunnelStop(); if (site) site.stop(); });
 app.on('window-all-closed', () => { if (quitting || S.settings.everyHours <= 0) app.quit(); });
 
 app.whenReady().then(async () => {
