@@ -138,7 +138,7 @@ function render() {
   const more = n => n > ui.limit ? `<div class="empty"><button data-act="more">Show more (${num(n - ui.limit)} left)</button></div>` : '';
   if (ui.tab === 'picks') {
     const P = st.page, t = P.stats || {};
-    const o = [[t.slow, `sold under ${P.min7 ?? 0} in 7 days`], [t.soon, `less than ${P.minDays ?? 0} days away`], [t.parking, 'parking passes'], [t.hidden, 'hidden by your office']].filter(x => x[0]);
+    const o = [[t.slow, `sold under ${P.min7 ?? 0} in 7 days`], [t.soon, `less than ${P.minDays ?? 0} days away`], [t.parking, 'parking passes'], [t.hidden, 'hidden']].filter(x => x[0]);
     setHtml($('#tally'), P.loaded ? `DataIQ has ${num(t.total)} shows. ${num(t.shown)} match your settings. Left out: ${o.map(x => num(x[0]) + ' ' + x[1]).join(', ') || 'none'}.` : '');
     const counts = P.counts || {};
     setHtml($('#sites'), ['All', ...L.SITES].filter(s => s === 'All' || counts[s] || ui.site === s).map(s => `<button data-site="${s}" class="${ui.site === s ? 'on' : ''}">${s}<small>${s === 'All' ? num(P.base) : num(counts[s] || 0)}</small></button>`).join(''));

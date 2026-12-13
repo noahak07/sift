@@ -16,16 +16,23 @@ const DAY = 864e5;
 const ASSETS = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/style.css': ['style.css', 'text/css; charset=utf-8'], '/ui.css': ['ui.css', 'text/css; charset=utf-8'], '/lib.js': ['lib.js', 'text/javascript; charset=utf-8'] };
 const FILES = { 'index.html': 'web/index.html', 'app.js': 'web/app.js', 'style.css': 'web/style.css', 'ui.css': 'ui/ui.css', 'lib.js': 'lib.js' };
 
-function create({ file, getData, getPicks = () => ({ rows: [], total: 0, base: 0, counts: {}, stats: {} }), getByIds = () => [], getSales = () => ({}), getLogos = async () => ({}), log = () => {}, seal = () => null, unseal = () => null }) {
+function create({ file, persist = null, route = null, trustProxy = false, getData, getPicks = () => ({ rows: [], total: 0, base: 0, counts: {}, stats: {} }), getByIds = () => [], getSales = () => ({}), getLogos = async () => ({}), log = () => {}, seal = () => null, unseal = () => null }) {
   let store = { users: {}, offices: {} };
-  const sessions = new Map();   // token -> { user, exp }
+  const kicked = new Map();     // sha256(token) -> when. Browsers that were signed out because the same login was used somewhere else.
+  const sessions = new Map();   // sha256(token) -> { user, exp }. Only hashes are kept, so a copy of the file cannot be used to sign in.
+  const sha = t => crypto.createHash('sha256').update(String(t)).digest('hex');
   const fails = new Map();      // ip -> { n, until }
   const assets = {};
   let publicUrl = '', server = null, state = { running: false, mode: 'off', port: 0, error: '' };
 
-  const load = () => { try { const o = JSON.parse(fs.readFileSync(file, 'utf8')); if (o && o.users) store = { offices: {}, ...o }; } catch { /* first run */ } };
-  const saveStore = () => { const t = file + '.tmp'; fs.writeFileSync(t, JSON.stringify(store)); fs.renameSync(t, file); };
-  load();
+  const adopt = o => { if (o && o.users) { store = { offices: {}, ...o }; for (const [k, v] of Object.entries(o.sessions || {})) if (v && v.exp > Date.now()) sessions.set(k, v); for (const [k, v] of Object.entries(o.kicked || {})) kicked.set(k, v); } };
+  const load = () => { if (!file) return; try { adopt(JSON.parse(fs.readFileSync(file, 'utf8'))); } catch { /* first run */ } };
+  let pending = null;
+  const saveStore = () => {
+    store.sessions = Object.fromEntries(sessions); store.kicked = Object.fromEntries(kicked);
+    if (file) { const t = file + '.tmp'; fs.writeFileSync(t, JSON.stringify(store)); fs.renameSync(t, file); }
+    if (persist && !pending) pending = setTimeout(() => { pending = null; Promise.resolve(persist.save(store)).catch(e => log('website save failed', e && e.message)); }, 1500);
+  };
   const okey = n => String(n).trim().toLowerCase();
   // An office is a shared notebook: what one person hides or saves is hidden or saved for everyone under the same office name.
   function ensureOffice(name) {
@@ -40,7 +47,6 @@ function create({ file, getData, getPicks = () => ({ rows: [], total: 0, base: 0
   const officeNames = () => { const m = new Map([[okey(MAIN), MAIN]]); for (const o of Object.values(store.offices)) m.set(okey(o.name), o.name); for (const u of Object.values(store.users)) m.set(okey(u.office || MAIN), u.office || MAIN); return [...m.values()].sort((a, b) => a.localeCompare(b)); };
   const officeInfo = () => officeNames().map(n => ({ name: n, people: Object.values(store.users).filter(u => okey(u.office || MAIN) === okey(n)).length }));
   const snap = () => ({ users: listUsers(), offices: officeNames(), officeInfo: officeInfo(), publicUrl });
-  const kicked = new Map();     // token -> when. Browsers that were signed out because the same login was used somewhere else.
 
   const hash = (pass, salt) => new Promise((res, rej) => crypto.scrypt(String(pass), salt, 32, { N: 16384, r: 8, p: 1 }, (e, k) => e ? rej(e) : res(k)));
   const DUMMY = crypto.randomBytes(16);
@@ -52,6 +58,7 @@ function create({ file, getData, getPicks = () => ({ rows: [], total: 0, base: 0
     const got = await hash(pass, salt);
     return !!u && !u.disabled && got.length === 32 && crypto.timingSafeEqual(got, Buffer.from(u.hash, 'hex'));
   }
+  load();
   const goodPass = p => typeof p === 'string' && p.length >= 8 && p.length <= 200;
   const dropSessions = name => { for (const [t, s] of sessions) if (s.user === name) { sessions.delete(t); shown.delete(t); } };
 
@@ -70,7 +77,7 @@ function create({ file, getData, getPicks = () => ({ rows: [], total: 0, base: 0
   /* ----- http plumbing ----- */
   const ipOf = req => {
     const a = req.socket.remoteAddress || '';
-    if (/^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(a)) { // a tunnel running on this PC passes the real address along
+    if (trustProxy || /^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(a)) { // a tunnel running on this PC passes the real address along
       const f = req.headers['cf-connecting-ip'] || String(req.headers['x-forwarded-for'] || '').split(',')[0].trim(); if (f) return f;
     }
     return a;
@@ -84,15 +91,15 @@ function create({ file, getData, getPicks = () => ({ rows: [], total: 0, base: 0
   const json = (res, code, obj, extra) => send(res, code, JSON.stringify(obj), 'application/json; charset=utf-8', extra);
   const cookieOf = req => { const m = /(?:^|;\s*)sift_session=([a-f0-9]{64})/.exec(req.headers.cookie || ''); return m ? m[1] : ''; };
   function who(req) {
-    const t = cookieOf(req), s = t && sessions.get(t);
+    const t = cookieOf(req), k = t && sha(t), s = k && sessions.get(k);
     if (!s) return null;
     const u = store.users[s.user];
-    if (s.exp < Date.now() || !u || u.disabled) { sessions.delete(t); return null; }
-    return { name: s.user, role: u.role, token: t };
+    if (s.exp < Date.now() || !u || u.disabled) { sessions.delete(k); return null; }
+    return { name: s.user, role: u.role, token: k };
   }
   const unauth = (res, req) => {
     const t = cookieOf(req);
-    if (t && kicked.has(t)) return json(res, 401, { error: 'You were signed out because this login was used on another device.', kicked: true }, { 'Set-Cookie': cookie('', req, 0) });
+    if (t && kicked.has(sha(t))) return json(res, 401, { error: 'You were signed out because this login was used on another device.', kicked: true }, { 'Set-Cookie': cookie('', req, 0) });
     return json(res, 401, { error: 'Sign in' });
   };
   const readBody = req => new Promise((res, rej) => {
@@ -131,6 +138,7 @@ function create({ file, getData, getPicks = () => ({ rows: [], total: 0, base: 0
 
   async function handle(req, res) {
     const url = new URL(req.url, 'http://x'), p = url.pathname;
+    if (route && await route(req, res, p, { json, send, ipOf })) return;
     if (req.method === 'GET' && ASSETS[p]) { const a = assets[ASSETS[p][0]]; return a ? send(res, 200, a, ASSETS[p][1]) : send(res, 404, 'Not found', 'text/plain'); }
     if (p === '/robots.txt') return send(res, 200, 'User-agent: *\nDisallow: /\n', 'text/plain');
     if (!p.startsWith('/api/')) return send(res, 404, 'Not found', 'text/plain');
@@ -157,14 +165,14 @@ function create({ file, getData, getPicks = () => ({ rows: [], total: 0, base: 0
       for (const [t, s] of sessions) if (s.user === name) { sessions.delete(t); shown.delete(t); kicked.set(t, Date.now()); }
       for (const [t, at] of kicked) if (Date.now() - at > 7 * DAY) kicked.delete(t);
       const token = crypto.randomBytes(32).toString('hex');
-      sessions.set(token, { user: name, exp: Date.now() + 7 * DAY });
+      sessions.set(sha(token), { user: name, exp: Date.now() + 7 * DAY });
       store.users[name].last = Date.now(); saveStore();
       return json(res, 200, { user: name, role: store.users[name].role, office: officeOf(name).name }, { 'Set-Cookie': cookie(token, req, 7 * 86400) });
     }
     const me = who(req);
     if (p === '/api/me') return me ? json(res, 200, { user: me.name, role: me.role, office: officeOf(me.name).name }) : unauth(res, req);
     if (!me) return unauth(res, req);
-    if (post && p === '/api/logout') { sessions.delete(me.token); return json(res, 200, { ok: 1 }, { 'Set-Cookie': cookie('', req, 0) }); }
+    if (post && p === '/api/logout') { sessions.delete(me.token); saveStore(); return json(res, 200, { ok: 1 }, { 'Set-Cookie': cookie('', req, 0) }); }
 
     if (!count(me, 'all')) return json(res, 429, { error: 'Too many requests. Slow down and try again later.' }, { 'Retry-After': '300' });
     if (req.method === 'GET' && p === '/api/data') {
@@ -251,7 +259,6 @@ function create({ file, getData, getPicks = () => ({ rows: [], total: 0, base: 0
   const addresses = () => { const out = []; for (const list of Object.values(os.networkInterfaces())) for (const i of list || []) if (i.family === 'IPv4' && !i.internal) out.push(i.address); return out; };
   function stop() {
     return new Promise(done => {
-      sessions.clear();
       const s = server; server = null; state = { running: false, mode: 'off', port: 0, error: '' };
       if (!s) return done();
       try { s.close(() => done()); s.closeAllConnections && s.closeAllConnections(); } catch { done(); }
@@ -273,7 +280,9 @@ function create({ file, getData, getPicks = () => ({ rows: [], total: 0, base: 0
     urls: state.running ? [`http://localhost:${state.port}`, ...(state.mode === 'lan' ? addresses().map(a => `http://${a}:${state.port}`) : [])] : [] });
   const pack = obj => { const raw = Buffer.from(JSON.stringify(obj)); return { raw, gz: zlib.gzipSync(raw, { level: 6 }) }; };
   const setPublicUrl = u => { publicUrl = /^https:\/\/[a-z0-9.-]+$/i.test(u || '') ? u : ''; };
-  return { start, stop, status, setMaster, setPublicUrl, pack, listUsers };
+  const init = async () => { if (persist) { try { adopt(await persist.load()); } catch (e) { log('website load failed', e && e.message); } } };
+  const verify = async (name, pass) => !!(await check(String(name || '').trim().toLowerCase(), String(pass || '')));
+  return { start, stop, status, setMaster, setPublicUrl, pack, listUsers, init, verify, hasMaster: () => !!masterName() };
 }
 
 module.exports = { create };

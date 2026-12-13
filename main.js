@@ -3,6 +3,7 @@ const { app, BrowserWindow, ipcMain, session, shell, dialog, Notification, Tray,
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const zlib = require('zlib');
 const L = require('./lib.js');
 const src = require('./sources.js');
 const { ticketmetric } = require('./tm.js');
@@ -95,7 +96,9 @@ function push() {
     if (win && !win.isDestroyed()) win.webContents.send('state', snapshot());
   }, Math.max(250, lastPush + gap - Date.now()));
 }
-const runtimeSnap = () => ({ web: site ? site.status() : null, tunnel: { state: tun.state, url: tun.url, note: tun.note }, active: rt.active, text: rt.text, pct: rt.pct, sources: rt.sources, accounts: rt.accounts, error: rt.error, busy: rt.busy, saved: savedNames(), version: VERSION, update: rt.update || '', updateNote: rt.updateNote || '' });
+const host = { state: 'off', at: 0, note: '', shows: 0, sig: '', busy: false, last: 0, ping: 0 };
+let hostCfg = () => null;
+const runtimeSnap = () => ({ host: { on: !!hostCfg(), state: host.state, at: host.at, note: host.note, shows: host.shows }, web: site ? site.status() : null, tunnel: { state: tun.state, url: tun.url, note: tun.note }, active: rt.active, text: rt.text, pct: rt.pct, sources: rt.sources, accounts: rt.accounts, error: rt.error, busy: rt.busy, saved: savedNames(), version: VERSION, update: rt.update || '', updateNote: rt.updateNote || '' });
 // Individual sales live in their own file and are sent to the window only for the cards it is showing right now.
 const salesFile = () => path.join(app.getPath('userData'), 'sales.json');
 let SALES = {}, salesTimer = null, salesDirty = false, want = new Set();
@@ -204,7 +207,7 @@ function writeCreds(o) {
   savedCache = null;
 }
 let savedCache = null;
-const savedNames = () => { if (!savedCache) { const c = readCreds(); savedCache = { dataiq: (c.dataiq && c.dataiq.u) || '', tm: (c.tm && c.tm.u) || '', sos: (c.sos && c.sos.u) || '', anthropic: c.anthropic ? 'API key' : '', gemini: c.gemini ? 'API key' : '', tmapi: c.tmapi ? 'API key' : '' }; } return savedCache; };
+const savedNames = () => { if (!savedCache) { const c = readCreds(); savedCache = { dataiq: (c.dataiq && c.dataiq.u) || '', tm: (c.tm && c.tm.u) || '', sos: (c.sos && c.sos.u) || '', anthropic: c.anthropic ? 'API key' : '', gemini: c.gemini ? 'API key' : '', tmapi: c.tmapi ? 'API key' : '', host: (c.host && c.host.u) || '' }; } return savedCache; };
 
 // Fills in the site's own sign-in form inside the page, the way a person would. Runs in the page, so the password never goes anywhere else.
 async function fillLogin(u, p, submit = true) {
@@ -1056,19 +1059,48 @@ function webPicks(o) {
   return { rows: sorted.slice(o.offset, o.offset + 40).map(webEvent), total: sorted.length, base: base.length, counts, stats: L.pickStats(SS), minDays: S.settings.minDays, min7: S.settings.min7 };
 }
 function webByIds(ids) { const want = new Set(ids); return S.events.filter(e => want.has(e.id)).slice(0, 100).map(webEvent); }
+function webOnsale() {
+  const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+  return ((S.onsale && S.onsale.rows) || []).map(u => ({ u, t: saleStamp(u.sale) })).filter(x => x.t >= d0.getTime() && x.t < d0.getTime() + 864e5 && !L.isParking(x.u.name) && !S.hiddenArtists[L.artistKey(x.u.name)])
+    .map(({ u, t }) => ({ id: 'up|' + u.day + '|' + L.norm(u.venue) + '|' + L.artistKey(u.name), ak: L.artistKey(u.name), name: u.name, venue: u.venue, city: u.city, day: u.day, cap: u.cap, score: u.score, why: (u.why || []).slice(0, 3), kind: u.kind, big: !!u.big, site: u.site, market: u.market, sale: u.sale, maxPrice: u.maxPrice, t, url: u.url }));
+}
 function webData() {
   if (webMemo.v && Date.now() - webMemo.t < 15000) return webMemo.v;
-  const d0 = new Date(); d0.setHours(0, 0, 0, 0);
-  const onsale = ((S.onsale && S.onsale.rows) || []).map(u => ({ u, t: saleStamp(u.sale) })).filter(x => x.t >= d0.getTime() && x.t < d0.getTime() + 864e5 && !L.isParking(x.u.name) && !S.hiddenArtists[L.artistKey(x.u.name)])
-    .map(({ u, t }) => ({ id: 'up|' + u.day + '|' + L.norm(u.venue) + '|' + L.artistKey(u.name), ak: L.artistKey(u.name), name: u.name, venue: u.venue, city: u.city, day: u.day, cap: u.cap, score: u.score, why: (u.why || []).slice(0, 3), kind: u.kind, big: !!u.big, site: u.site, market: u.market, sale: u.sale, maxPrice: u.maxPrice, t, url: u.url }));
-  const v = site.pack({ updated: S.lastScan || 0, onsaleAt: (S.onsale && S.onsale.at) || 0, onsale });
+  const v = site.pack({ updated: S.lastScan || 0, onsaleAt: (S.onsale && S.onsale.at) || 0, onsale: webOnsale() });
   webMemo = { t: Date.now(), v }; return v;
 }
 // Individual sales for the cards a visitor is looking at, a few at a time.
-function webSales(ids) {
-  const out = {};
-  for (const id of ids.slice(0, 40)) { const d = S.details[id] || {}; if (SALES[id] || d.salesNote) out[id] = { sales: (SALES[id] || []).slice(0, 40), total: d.salesTotal || 0, note: d.salesNote || '' }; }
-  return out;
+const salesOf = id => { const d = S.details[id] || {}; return SALES[id] || d.salesNote ? { sales: (SALES[id] || []).slice(0, 40), total: d.salesTotal || 0, note: d.salesNote || '' } : null; };
+function webSales(ids) { const out = {}; for (const id of ids.slice(0, 40)) { const x = salesOf(id); if (x) out[id] = x; } return out; }
+
+/* ---------- hosted copy of the website (keeps working when Sift is closed) ---------- */
+// Sift sends each new scan to a small always-on server (Render + Upstash, both free). Only the website's own page data goes there, never a login or key from this PC.
+hostCfg = () => { const c = readCreds().host; return c && c.u && c.p ? { url: String(c.u).replace(/\/+$/, ''), token: c.p } : null; };
+function hostPayload() {
+  const events = picks().map(webEvent), sales = {};
+  for (const e of events) { const x = salesOf(e.id); if (x) sales[e.id] = x; }
+  return { updated: S.lastScan || 0, onsaleAt: (S.onsale && S.onsale.at) || 0, events, onsale: webOnsale(), sales, logos: logosOnce || {}, stats: L.pickStats(S), minDays: S.settings.minDays, min7: S.settings.min7 };
+}
+let logosOnce = null; logosReady.then(l => { logosOnce = l; }).catch(() => {});
+async function hostPush(force) {
+  const cfg = hostCfg();
+  if (!cfg) { if (host.state !== 'off') { host.state = 'off'; pushRt(); } return; }
+  if (host.busy) return;
+  const sig = [S.lastScan, S.onsale && S.onsale.at, Object.keys(SALES).length, S.settings.minDays, S.settings.min7, Object.keys(S.hiddenShows).length, Object.keys(S.hiddenArtists).length, S.events.length].join('|');
+  const now = Date.now();
+  if (!force && !(sig !== host.sig && now - host.last > 30 * 60e3) && now - host.last < 90 * 60e3) {
+    if (now - host.last > 10 * 60e3 && now - host.ping > 10 * 60e3) { host.ping = now; require('electron').net.fetch(cfg.url + '/health').catch(() => {}); } // keeps the free server awake while Sift is open
+    return;
+  }
+  host.busy = true; host.state = 'sending'; host.note = 'Sending the latest scan…'; pushRt();
+  try {
+    const body = zlib.gzipSync(Buffer.from(JSON.stringify(hostPayload())));
+    const r = await require('electron').net.fetch(cfg.url + '/push', { method: 'POST', headers: { Authorization: 'Bearer ' + cfg.token, 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' }, body });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(r.status === 401 ? 'The push token is wrong. Copy it again from Render.' : j.error || 'The server answered ' + r.status);
+    host.state = 'ok'; host.at = Date.now(); host.last = host.at; host.sig = sig; host.shows = j.shows || 0; host.note = '';
+  } catch (e) { host.state = 'error'; host.note = /fetch failed|ENOTFOUND|ECONN|timed out|ERR_/i.test(String(e.message)) ? 'Could not reach the server. It may be starting up; Sift tries again in a few minutes.' : String(e.message); host.last = Date.now() - 25 * 60e3; log('host push failed', e.message); }
+  host.busy = false; pushRt();
 }
 async function webApply() {
   if (!site) return;
@@ -1123,13 +1155,15 @@ const actions = {
     signIn(which);
   },
   saveLogin: (which, user, pass) => {
-    if (which !== 'dataiq' && which !== 'tm' && which !== 'sos') return 'bad';
+    if (which !== 'dataiq' && which !== 'tm' && which !== 'sos' && which !== 'host') return 'bad';
     user = String(user || '').trim(); pass = String(pass || '');
+    if (which === 'host' && !/^https:\/\/[a-z0-9.-]+(:\d+)?\/?$/i.test(user) && !(process.env.SIFT_TEST && /^http:\/\/(127\.0\.0\.1|localhost):\d+\/?$/.test(user))) return 'The server address looks like https://sift-abc1.onrender.com';
     if (!user || !pass || user.length > 200 || pass.length > 500) return 'Type both the username and the password.';
     try { const c = readCreds(); c[which] = { u: user, p: pass }; writeCreds(c); } catch (e) { return e.message; }
     push(); return 'ok';
   },
-  forgetLogin: which => { try { const c = readCreds(); delete c[which]; writeCreds(c); } catch { /* nothing saved */ } push(); },
+  forgetLogin: which => { try { const c = readCreds(); delete c[which]; writeCreds(c); } catch { /* nothing saved */ } if (which === 'host') { host.state = 'off'; host.sig = ''; host.last = 0; } push(); },
+  hostNow: async () => { host.last = 0; await hostPush(true); push(); },
   refreshOnsale: () => { readSos(true); },
   want: ids => { want = new Set((Array.isArray(ids) ? ids : []).filter(x => typeof x === 'string').slice(0, 300)); push(); },
   signout: async which => {
@@ -1175,7 +1209,7 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(({ url }) => { const u = safeHttps(url); if (u) shell.openExternal(u); return { action: 'deny' }; });
   win.webContents.on('will-navigate', e => e.preventDefault());
   win.on('close', e => {
-    if (!quitting && S.settings.everyHours > 0) { e.preventDefault(); win.hide(); }
+    if (!quitting && (S.settings.everyHours > 0 || keepForSite())) { e.preventDefault(); win.hide(); }
   });
   win.on('closed', () => { win = null; });
 }
@@ -1198,8 +1232,10 @@ async function checkUpdate() {
 function restartForUpdate() { if (rt.active) return; quitting = true; saveNow(); saveSalesNow(); app.relaunch(); app.exit(0); }
 
 app.on('second-instance', showWindow);
+// With the website on, closing the window only hides Sift to the tray so the website keeps working. Only Quit in the tray menu stops it.
+const keepForSite = () => S.settings.web && S.settings.web !== 'off';
 app.on('before-quit', () => { quitting = true; saveNow(); saveSalesNow(); tunnelStop(); if (site) site.stop(); });
-app.on('window-all-closed', () => { if (quitting || S.settings.everyHours <= 0) app.quit(); });
+app.on('window-all-closed', () => { if (quitting || (S.settings.everyHours <= 0 && !keepForSite())) app.quit(); });
 
 app.whenReady().then(async () => {
   loadState(); loadSales();
@@ -1220,6 +1256,7 @@ app.whenReady().then(async () => {
   checkTm();
   checkSos();
   setInterval(onsaleTick, 60e3); setTimeout(onsaleTick, 9000);
+  setInterval(() => hostPush(false).catch(() => {}), 60e3); setTimeout(() => hostPush(false).catch(() => {}), 25000);
   setInterval(sosFindTick, 30e3); setTimeout(sosFindTick, 20000);
   if (!process.env.SIFT_NO_UPDATE) { setTimeout(checkUpdate, 4000); setInterval(checkUpdate, 10 * 60e3); }
   setInterval(() => {
