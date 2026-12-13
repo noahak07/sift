@@ -120,7 +120,7 @@ function pickCard(e) {
       <div class="btns">${siteButtons(e)}</div>
       <div class="btns">
         <button data-act="watch">${S.watch[e.id] ? '★ Saved' : '☆ Save'}</button>
-        <details class="more"><summary>⋯</summary><div><button data-act="hideShow">Hide this show</button><button data-act="hideArtist">Hide this artist</button></div></details>
+        <details class="more"><summary>⋯</summary><div><button data-act="hideShow">Hide this show</button><button data-act="hideArtist">Hide this artist</button><button data-act="wrongUrl">Wrong URL</button></div></details>
       </div>
     </div></article>`;
 }
@@ -283,7 +283,7 @@ function settingsHtml() {
     <h3>About</h3>
     <div class="field"><span>Sift version ${esc(S.runtime.version)}<small>${esc(S.runtime.updateNote || 'Updates itself from GitHub')}</small></span><span class="acct"><button data-act="checkUpdate">Check for updates</button><button data-act="openLog">Open log</button></span></div>
     <h3>Automatic scans</h3>
-    <div class="field"><span>Scan on its own<small>Sift keeps running in the tray while this is on</small></span><select data-set="everyHours">${[[0, 'Off'], [3, 'Every 3 hours'], [6, 'Every 6 hours'], [12, 'Every 12 hours'], [24, 'Every day']].map(([v, t]) => `<option value="${v}" ${+s.everyHours === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+    <div class="field"><span>Scan on its own<small>Sift keeps running in the tray while this is on</small></span><select data-set="everyHours">${[[0, 'Off'], [3, 'Every 3 hours'], [6, 'Every 6 hours'], [12, 'Every 12 hours'], [24, 'Every day at 7 AM']].map(([v, t]) => `<option value="${v}" ${+s.everyHours === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
     ${chk('notify', 'Tell me about new strong picks')}${chk('startWithWindows', 'Start with Windows')}</div>`;
 }
 
@@ -420,6 +420,10 @@ document.addEventListener('click', async e => {
       if (up) { const u = onsaleRows().find(x => upId(x) === up.dataset.up); if (!u) return; const lab = `${u.name} · ${u.venue} · ${u.day}`; S.hiddenShows[up.dataset.up] = lab; ver++; render(); return call('hideShow', up.dataset.up, lab); }
       if (!ev) return;
       { const lab = `${ev.name} · ${ev.venue} · ${ev.day}`; S.hiddenShows[ev.id] = lab; ver++; render(); return call('hideShow', ev.id, lab); }
+    case 'wrongUrl': {
+      if (!ev) return;
+      ev.url = ''; ev.urlFallback = false; ev.site = 'Unknown'; ev.siteHow = ''; ev.tmBad = true; ver++; render(); return call('wrongUrl', ev.id);
+    }
     case 'hideArtist': {
       const x = ev || (up && onsaleRows().find(u => upId(u) === up.dataset.up));
       if (!x) return;

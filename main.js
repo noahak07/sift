@@ -27,7 +27,7 @@ const DEFAULTS = {
   fee: 3, cushion: 10, minDays: 14, min7: 10, bigName: 5000, hideBig: true, nosport: false,
   aiOn: true, aiDaily: 150, deepCount: 0, salesCount: 0, autoPull: 3, linkCount: 0, allShows: 1, // 0 means every show
   lists: { AXS: true, SeatGeek: true, Dice: true, AdmitOne: true, 'Primary Others': true, Ticketmaster: false },
-  naOnly: true, everyHours: 0, startWithWindows: false, notify: true, web: 'off', webPort: 8787, webPublic: false
+  naOnly: true, everyHours: 24, startWithWindows: false, notify: true, web: 'off', webPort: 8787, webPublic: false
 };
 const NUMERIC = ['fee', 'cushion', 'minDays', 'min7', 'bigName', 'deepCount', 'salesCount', 'autoPull', 'linkCount', 'aiDaily', 'everyHours'];
 const BOOLEAN = ['naOnly', 'aiOn', 'hideBig', 'nosport', 'startWithWindows', 'notify'];
@@ -65,6 +65,8 @@ function loadState() {
   S.details = S.details || {};
   for (const e of S.events || []) if (e.siteHow === 'ai' && e.url && !AI.isEventPage(e.url)) { e.url = ''; e.urlFallback = false; e.site = 'Unknown'; e.siteHow = ''; if (S.details[e.id]) delete S.details[e.id].aiTried; }
   S.known = (S.known || []).filter(k => !(k.how === 'ai' && k.url && !AI.isEventPage(k.url)));
+  // One-time: Sift now scans once a day by itself. This turns it on for installs that had it off; after this the choice in Settings is respected.
+  if (!(o.settings || {}).dailyScan) { if (!(S.settings.everyHours > 0)) S.settings.everyHours = 24; S.settings.dailyScan = 1; }
   if (!(o.settings || {}).allShows) { S.settings.deepCount = 0; S.settings.salesCount = 0; S.settings.linkCount = 0; S.settings.allShows = 1; }
 }
 let saveTimer = null;
@@ -1176,6 +1178,18 @@ const actions = {
   },
   watch: id => { id = String(id); S.watch[id] ? delete S.watch[id] : S.watch[id] = true; save(); push(); },
   hideShow: (id, label) => { S.hiddenShows[String(id)] = String(label).slice(0, 200); save(); push(); },
+  // "Wrong URL": the link on this show is wrong. It goes back to the list of shows with a wrong page and Sift looks for the right one again.
+  wrongUrl: id => {
+    const e = S.events.find(x => String(x.id) === String(id)); if (!e) return;
+    const bad = e.url || '';
+    if (HEX.test(e.tmId || '')) S.urlChecks[e.tmId] = { ok: false, at: Date.now(), manual: 1 };
+    e.tmBad = true;
+    S.known = (S.known || []).filter(k => !(k.day === e.day && (L.sameEvent(k, e) || (bad && k.url === bad)))); // forget what was learned about this show's page, so the finders look again
+    e.url = ''; e.urlFallback = false; e.site = 'Unknown'; e.siteHow = '';
+    if (S.details[e.id]) delete S.details[e.id].aiTried;
+    log('marked wrong url', e.name, '|', e.day, '|', bad);
+    retag(); save(); push();
+  },
   hideArtist: (key, label) => { S.hiddenArtists[String(key)] = String(label).slice(0, 200); save(); push(); },
   unhide: (type, key) => { delete (type === 'artist' ? S.hiddenArtists : S.hiddenShows)[String(key)]; save(); push(); },
   setFace: (id, v) => { v = Number(v); v > 0 ? S.faces[String(id)] = v : delete S.faces[String(id)]; save(); push(); },
@@ -1267,6 +1281,8 @@ app.whenReady().then(async () => {
   setInterval(() => {
     if (rt.update && !rt.active) restartForUpdate();
     const h = S.settings.everyHours;
-    if (h > 0 && !rt.active && Date.now() - (S.lastScan || 0) >= h * 36e5) scan(true);
+    // 24 means once a day, at 7 AM on this PC's clock (or when Sift starts later, if the PC was off at 7). Other values are every N hours.
+    const at7 = (() => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate(), 7).getTime(); })();
+    if (h > 0 && S.lastScan && !rt.active && (h === 24 ? Date.now() >= at7 && S.lastScan < at7 : Date.now() - S.lastScan >= h * 36e5)) scan(true);
   }, 60e3);
 });
