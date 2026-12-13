@@ -139,3 +139,5 @@ td.good { color:var(--good); } td.bad { color:var(--bad); } td.mid { color:var(-
 
 .card.ishidden { opacity:.55; }
 .card.ishidden:hover { opacity:.9; }
+input[type=number]{-moz-appearance:textfield;appearance:textfield}
+input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;appearance:none;margin:0;display:none}
