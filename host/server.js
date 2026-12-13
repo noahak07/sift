@@ -46,10 +46,10 @@ const seal = s => { if (!KEY) return null; const iv = crypto.randomBytes(12), c 
 const unseal = b => { try { if (!KEY || !b || !b.startsWith('a:')) return null; const raw = Buffer.from(b.slice(2), 'base64'), d = crypto.createDecipheriv('aes-256-gcm', KEY, raw.subarray(0, 12)); d.setAuthTag(raw.subarray(12, 28)); return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString('utf8'); } catch { return null; } };
 
 /* ----- the latest scan, as sent by Sift ----- */
-let snap = { updated: 0, onsaleAt: 0, events: [], onsale: [], sales: {}, logos: {}, stats: {}, minDays: 0, min7: 0, pushedAt: 0 }, byId = new Map(), packed = null;
+let snap = { updated: 0, onsaleAt: 0, events: [], onsale: [], sales: {}, logos: {}, stats: {}, minDays: 0, min7: 0, naOnly: true, pushedAt: 0 }, byId = new Map(), packed = null;
 function setSnap(s) {
   snap = { updated: +s.updated || 0, onsaleAt: +s.onsaleAt || 0, events: Array.isArray(s.events) ? s.events : [], onsale: Array.isArray(s.onsale) ? s.onsale : [], sales: s.sales && typeof s.sales === 'object' ? s.sales : {},
-    logos: s.logos && typeof s.logos === 'object' ? s.logos : {}, stats: s.stats || {}, minDays: +s.minDays || 0, min7: +s.min7 || 0, pushedAt: +s.pushedAt || Date.now() };
+    logos: s.logos && typeof s.logos === 'object' ? s.logos : {}, stats: s.stats || {}, minDays: +s.minDays || 0, min7: +s.min7 || 0, naOnly: s.naOnly !== false, pushedAt: +s.pushedAt || Date.now() };
   byId = new Map(snap.events.map(e => [e.id, e])); packed = null;
 }
 const CHUNK = 600000;
@@ -69,14 +69,14 @@ async function loadSnap() {
 
 /* ----- what the website asks for ----- */
 function getPicks(o) {
-  const SS = { events: snap.events, settings: { minDays: snap.minDays, min7: snap.min7 }, hiddenShows: o.hs, hiddenArtists: o.ha };
+  const SS = { events: snap.events, settings: { minDays: snap.minDays, min7: snap.min7, naOnly: snap.naOnly }, hiddenShows: o.hs, hiddenArtists: o.ha };
   const base = L.pickList(SS, { site: 'All', q: o.q, gmin: o.gmin, smin: o.smin, sdays: o.sdays }), counts = {};
   for (const e of base) { const k = L.catOf(e); counts[k] = (counts[k] || 0) + 1; }
   const list = o.site === 'All' ? base : base.filter(e => L.catOf(e) === o.site), k = o.sort, sorted = list.slice();
   if (k === 'getin') sorted.sort((a, b) => (a.getin ?? 1e9) - (b.getin ?? 1e9)); else sorted.sort(k === 'day' ? (a, b) => a.day.localeCompare(b.day) : (a, b) => (b[k] ?? -1) - (a[k] ?? -1));
   const mine = L.pickStats(SS), ps = snap.stats || {};
   return { rows: sorted.slice(o.offset, o.offset + 40), total: sorted.length, base: base.length, counts,
-    stats: { total: ps.total || mine.total, parking: ps.parking || 0, hidden: (ps.hidden || 0) + mine.hidden, soon: (ps.soon || 0) + mine.soon, slow: (ps.slow || 0) + mine.slow, shown: mine.shown }, minDays: snap.minDays, min7: snap.min7 };
+    stats: { total: ps.total || mine.total, parking: ps.parking || 0, hidden: (ps.hidden || 0) + mine.hidden, abroad: (ps.abroad || 0) + mine.abroad, soon: (ps.soon || 0) + mine.soon, slow: (ps.slow || 0) + mine.slow, shown: mine.shown }, minDays: snap.minDays, min7: snap.min7 };
 }
 const getByIds = ids => ids.map(i => byId.get(i)).filter(Boolean).slice(0, 100);
 const getSales = ids => { const out = {}; for (const id of ids) if (snap.sales[id]) out[id] = snap.sales[id]; return out; };

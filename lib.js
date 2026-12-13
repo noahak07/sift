@@ -277,9 +277,12 @@ function summarizeSales(sales) {
 }
 
 // The list of shows to show, after every filter. Used by the window and by the scan (to choose what to check closely).
+// US states, DC, territories and Canadian provinces. Shows anywhere else (or with no state given) are left out while "US and Canada only" is on.
+const NA_CODES = new Set('AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY PR VI GU AS MP AB BC MB NB NL NS NT NU ON PE QC SK YT'.split(' '));
+const inNA = e => NA_CODES.has(String(e.state || '').trim().toUpperCase());
 function pickList(S, f) {
   const set = S.settings, from = new Date(Date.now() + set.minDays * 864e5).toISOString().slice(0, 10), q = norm(f.q || '');
-  const list = S.events.filter(e => !isParking(e.name) && e.day >= from && !S.hiddenShows[e.id] && !S.hiddenArtists[artistKey(e.name)] && e.s7 >= set.min7 &&
+  const list = S.events.filter(e => !isParking(e.name) && e.day >= from && !S.hiddenShows[e.id] && !S.hiddenArtists[artistKey(e.name)] && e.s7 >= set.min7 && (set.naOnly === false || inNA(e)) &&
    
     (!(f.gmin > 0) || (e.getin != null && e.getin >= f.gmin)) && (!(f.smin > 0) || (e[f.sdays || 's7'] || 0) >= f.smin) &&
     (!f.site || f.site === 'All' || catOf(e) === f.site) && (!q || norm(e.name + ' ' + e.venue + ' ' + e.city).includes(q)));
@@ -291,10 +294,11 @@ function pickList(S, f) {
 // Why shows are left out of the list, so the totals add up to everything DataIQ returned.
 function pickStats(S) {
   const set = S.settings, from = new Date(Date.now() + set.minDays * 864e5).toISOString().slice(0, 10);
-  const r = { total: S.events.length, parking: 0, hidden: 0, soon: 0, slow: 0, big: 0, sports: 0, shown: 0 };
+  const r = { total: S.events.length, parking: 0, hidden: 0, abroad: 0, soon: 0, slow: 0, big: 0, sports: 0, shown: 0 };
   for (const e of S.events) {
     if (isParking(e.name)) r.parking++;
     else if (S.hiddenShows[e.id] || S.hiddenArtists[artistKey(e.name)]) r.hidden++;
+    else if (set.naOnly !== false && !inNA(e)) r.abroad++;
     else if (e.day < from) r.soon++;
     else if (!(e.s7 >= set.min7)) r.slow++;
     else r.shown++;
@@ -317,6 +321,6 @@ function searchUrl(e) {
 
 // The group a show is filed under. Until a real ticket page has been found it sits in Other; once found it moves to its own group.
 const catOf = e => e.url && !e.urlFallback && e.site && e.site !== 'Unknown' ? e.site : 'Other';
-const api = { catOf, siteFromUrl, pickStats, searchUrl, pickList, SITES, SEED_AXS, norm, artistKey, overlap, isParking, isSports, dayOf, siteName, sameEvent, venueKey, tagSites, artistStats, scoreEvent, scoreUpcoming, analyzeSections, secKey, payUpTo, summarizeSales, median, zoneRank };
+const api = { inNA, catOf, siteFromUrl, pickStats, searchUrl, pickList, SITES, SEED_AXS, norm, artistKey, overlap, isParking, isSports, dayOf, siteName, sameEvent, venueKey, tagSites, artistStats, scoreEvent, scoreUpcoming, analyzeSections, secKey, payUpTo, summarizeSales, median, zoneRank };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Lib = api;
 })(typeof self !== 'undefined' ? self : this);

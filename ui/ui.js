@@ -273,6 +273,7 @@ function settingsHtml() {
     ${num_('cushion', 'Safety cushion %', 'Room for prices to slip')}
     <h3>What counts as a pick</h3>
     ${num_('min7', 'At least this many sold in 7 days')}${num_('minDays', 'Show is at least this many days away')}${num_('bigName', 'Call an act a big name after this many resales', 'Only used for the Big name tag')}
+    ${chk('naOnly', 'Only show shows in the US and Canada', 'On by default. Turn it off to also see shows in other countries. Shows with no state listed count as outside.')}
     <h3>How much each scan checks closely</h3>
     ${num_('deepCount', 'Shows checked on Vivid', '0 = every show')}${num_('linkCount', 'Shows to find ticket pages for', '0 = every show. Looks up the AXS, Dice and other buy links')}${num_('autoPull', 'Fresh DataIQ section pulls', 'About a minute each and uses your DataIQ allowance. 0 = every show')}
     <h3>Which ticket sites to identify</h3>
@@ -315,7 +316,7 @@ function render() {
   $('#filters').hidden = ui.tab === 'saved';
   $('#getinbox').hidden = ui.tab !== 'picks'; $('#soldbox').hidden = ui.tab !== 'picks';
   $('#tally').hidden = ui.tab !== 'picks';
-  if (ui.tab === 'picks') { const t = cached('tally', [ver], () => L.pickStats(S)); const o = [[t.slow, `sold under ${set.min7} in 7 days`], [t.soon, `less than ${set.minDays} days away`], [t.parking, 'parking passes'], [t.hidden, 'hidden by you'],].filter(x => x[0]);
+  if (ui.tab === 'picks') { const t = cached('tally', [ver], () => L.pickStats(S)); const o = [[t.slow, `sold under ${set.min7} in 7 days`], [t.soon, `less than ${set.minDays} days away`], [t.parking, 'parking passes'], [t.abroad, 'outside the US and Canada'], [t.hidden, 'hidden by you'],].filter(x => x[0]);
     setHtml($('#tally'), `DataIQ has ${num(t.total)} shows. ${num(t.shown)} match your settings. Left out: ${o.map(x => num(x[0]) + ' ' + x[1]).join(', ') || 'none'}.`); }
   const sorts = ui.tab === 'all' ? [['day', 'Show date'], ['s7', 'Sold in 7 days'], ['total', 'Total sold'], ['getin', 'Get-in, lowest first'], ['name', 'Name A to Z']] : ui.tab === 'soon' ? [['hour', 'By hour'], ['score', 'Best plays first']] : [['score', 'Best first'], ['s7', 'Sold in 7 days'], ['s0', 'Sold today'], ['atp', 'Average sold price'], ['getin', 'Get-in, lowest first'], ['day', 'Show date']];
   if (!sorts.some(x => x[0] === ui.sort)) ui.sort = sorts[0][0];

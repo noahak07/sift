@@ -27,10 +27,10 @@ const DEFAULTS = {
   fee: 3, cushion: 10, minDays: 14, min7: 10, bigName: 5000, hideBig: true, nosport: false,
   aiOn: true, aiDaily: 150, deepCount: 0, salesCount: 0, autoPull: 3, linkCount: 0, allShows: 1, // 0 means every show
   lists: { AXS: true, SeatGeek: true, Dice: true, AdmitOne: true, 'Primary Others': true, Ticketmaster: false },
-  everyHours: 0, startWithWindows: false, notify: true, web: 'off', webPort: 8787, webPublic: false
+  naOnly: true, everyHours: 0, startWithWindows: false, notify: true, web: 'off', webPort: 8787, webPublic: false
 };
 const NUMERIC = ['fee', 'cushion', 'minDays', 'min7', 'bigName', 'deepCount', 'salesCount', 'autoPull', 'linkCount', 'aiDaily', 'everyHours'];
-const BOOLEAN = ['aiOn', 'hideBig', 'nosport', 'startWithWindows', 'notify'];
+const BOOLEAN = ['naOnly', 'aiOn', 'hideBig', 'nosport', 'startWithWindows', 'notify'];
 
 let S = { tmOnly: [], urlChecks: {}, aiVivid: {}, ai: { day: '', n: 0, found: 0, searches: 0 }, tmapi: { day: '', n: 0, found: 0 }, settings: { ...DEFAULTS }, events: [], upcoming: [], details: {}, known: [], venueSites: {}, hiddenArtists: {}, hiddenShows: {}, watch: {}, faces: {}, lastScan: null };
 const rt = { active: false, text: '', pct: 0, sources: {}, accounts: { dataiq: 'unknown', tm: 'unknown', sos: 'unknown' }, error: '', busy: {}, tick: 0 };
@@ -562,7 +562,7 @@ async function tmParallel(w, events, salePages, size, onPart) {
 const SALES_WINS = 4, SALES_BATCH = 6;
 function salesTargets() {
   const from = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
-  const real = S.events.filter(e => !L.isParking(e.name) && e.day >= from);
+  const real = S.events.filter(e => !L.isParking(e.name) && e.day >= from && (S.settings.naOnly === false || L.inNA(e)));
   const only = (S.tmOnly || []).filter(e => e.day >= from).map(e => ({ id: e.id, name: e.name, venue: e.venue, city: e.city, day: e.day, score: -1, tmOnly: true }));
   const at = id => (S.details[id] || {}).salesAt || 0;
   // never-read shows first (best scores first), then the ones read longest ago; anything read in the last 30 minutes is skipped
@@ -1079,7 +1079,7 @@ hostCfg = () => { const c = readCreds().host; return c && c.u && c.p ? { url: St
 function hostPayload() {
   const events = picks().map(webEvent), sales = {};
   for (const e of events) { const x = salesOf(e.id); if (x) sales[e.id] = x; }
-  return { updated: S.lastScan || 0, onsaleAt: (S.onsale && S.onsale.at) || 0, events, onsale: webOnsale(), sales, logos: logosOnce || {}, stats: L.pickStats(S), minDays: S.settings.minDays, min7: S.settings.min7 };
+  return { updated: S.lastScan || 0, onsaleAt: (S.onsale && S.onsale.at) || 0, events, onsale: webOnsale(), sales, logos: logosOnce || {}, stats: L.pickStats(S), minDays: S.settings.minDays, min7: S.settings.min7, naOnly: S.settings.naOnly !== false };
 }
 let logosOnce = null; logosReady.then(l => { logosOnce = l; }).catch(() => {});
 async function hostPush(force) {
@@ -1180,6 +1180,7 @@ const actions = {
     else if (BOOLEAN.includes(key)) S.settings[key] = !!v;
     else return;
     if (key === 'startWithWindows') app.setLoginItemSettings({ openAtLogin: !!v });
+    picksMemo.t = 0; host.last = 0;
     save(); push();
   },
   webSet: async (mode, port) => {

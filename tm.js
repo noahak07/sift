@@ -161,10 +161,13 @@ async function ticketmetric(job) {
     for (let n = 0; n < job.events.length && !stopped(); n++) {
       const ev = job.events[n];
       say(`sales for ${ev.name} (${n + 1} of ${job.events.length})`);
-      type(search, '');
-      await sleep(500);
-      type(search, ev.name.split(/:| - /)[0].trim());
-      enter(search);
+      // TicketMetric's search is picky, so if the full name finds nothing, search again with vaguer words ("An Evening with Patti Smith" -> "Patti Smith" -> "Patti").
+      const full = ev.name.split(/:| - /)[0].trim();
+      const STOP = new Set('a an the with and of at in on for to by from live tour presents present featuring feat ft evening night show concert experience world special vs tribute celebrating'.split(' '));
+      const words = norm(full).split(' ').filter(Boolean), core = words.filter(w => !STOP.has(w) && w.length > 1);
+      const tries = []; const add = t => { t = String(t || '').trim(); if (t && !tries.some(x => x.toLowerCase() === t.toLowerCase())) tries.push(t); };
+      add(full); add((core.length ? core : words).join(' '));
+      [...core].map((w, i) => ({ w, i })).filter(x => x.w.length >= 3).sort((p, q) => q.w.length - p.w.length || p.i - q.i).slice(0, 2).forEach(x => add(x.w));
       const findRow = () => {
         const tb = eventsTable(); if (!tb) return null;
         const { head, rows } = readTable(tb);
@@ -172,7 +175,12 @@ async function ticketmetric(job) {
         const iN = col(head, 'name');
         return rows.find(r => r.cells[iD] && dayOf(flat(r.cells[iD])) === ev.day && (iN < 0 || share(flat(r.cells[iN]), ev.name) >= 0.5) && (share(flat(r.cells[iV]), ev.venue) >= 0.5 || norm(flat(r.cells[iC])) === norm(ev.city)));
       };
-      let row = await waitFor(findRow, 9000);
+      let row = null;
+      for (let t = 0; t < tries.length && !row && !stopped(); t++) {
+        if (t) say(`sales for ${ev.name}: trying "${tries[t]}"`);
+        type(search, ''); await sleep(500); type(search, tries[t]); enter(search);
+        row = await waitFor(findRow, t === 0 ? 9000 : 6000);
+      }
       if (!row) { results[ev.key] = { sales: [], note: 'not found on TicketMetric', seen: eventsTable() ? readTable(eventsTable()).rows.length + ' rows listed' : 'no table' }; continue; }
       await sleep(800);
       row = findRow() || row;
