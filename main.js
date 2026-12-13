@@ -123,6 +123,21 @@ function prog(text, pct) { rt.text = text; if (pct != null) rt.pct = pct; pushRt
 function source(name, state, note) { rt.sources[name] = { state, note }; if (state === 'bad') log('source problem', name, note); pushRt(); }
 function account(which, state) { rt.accounts[which] = state; pushRt(); }
 
+/* ---------- your own browser extensions ---------- */
+// Unpacked extension folders (the ones with a manifest.json) are loaded into Sift's browser windows. Electron supports only part of the Chrome extension system, so a few extensions will not work.
+const EXT_SESSIONS = ['dataiq', 'tm', 'vivid', 'sos'], extIds = new Map();
+async function loadExt(p) {
+  const out = { path: p, name: path.basename(p), version: '', error: '' }, ids = [];
+  try {
+    const m = JSON.parse(fs.readFileSync(path.join(p, 'manifest.json'), 'utf8'));
+    out.name = String(m.name || out.name).slice(0, 80); out.version = String(m.version || '').slice(0, 20);
+    for (const w of EXT_SESSIONS) { const s = ses(w), ex = await (s.extensions ? s.extensions.loadExtension(p, { allowFileAccess: true }) : s.loadExtension(p, { allowFileAccess: true })); ids.push([w, ex.id]); }
+    extIds.set(p, ids);
+  } catch (e) { out.error = String(e.message || e).replace(/\s+/g, ' ').slice(0, 200); log('extension', p, out.error); }
+  return out;
+}
+async function loadAllExt() { for (const x of S.extensions || []) Object.assign(x, await loadExt(x.path)); pushRt(); }
+
 /* ---------- sessions and windows ---------- */
 const SOS = 'https://app.showsonsale.com';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/' + process.versions.chrome + ' Safari/537.36';
@@ -1204,6 +1219,18 @@ const actions = {
     log('marked wrong url', e.name, '|', e.day, '|', bad);
     retag(); save(); push();
   },
+  addExtension: async () => {
+    const r = await dialog.showOpenDialog(win || undefined, { title: 'Pick the extension folder (the one that has manifest.json in it)', properties: ['openDirectory'] });
+    if (r.canceled || !r.filePaths[0]) return;
+    const p = r.filePaths[0]; S.extensions = S.extensions || [];
+    if (S.extensions.some(x => x.path === p)) return;
+    S.extensions.push(await loadExt(p)); save(); push();
+  },
+  removeExtension: async p => {
+    p = String(p); S.extensions = (S.extensions || []).filter(x => x.path !== p);
+    for (const [w, id] of extIds.get(p) || []) { try { const s = ses(w); await (s.extensions ? s.extensions.removeExtension(id) : s.removeExtension(id)); } catch { /* already gone */ } }
+    extIds.delete(p); save(); push();
+  },
   hideArtist: (key, label) => { S.hiddenArtists[String(key)] = String(label).slice(0, 200); save(); push(); },
   unhide: (type, key) => { delete (type === 'artist' ? S.hiddenArtists : S.hiddenShows)[String(key)]; save(); push(); },
   setFace: (id, v) => { v = Number(v); v > 0 ? S.faces[String(id)] = v : delete S.faces[String(id)]; save(); push(); },
@@ -1283,6 +1310,7 @@ app.whenReady().then(async () => {
       await ses(which).cookies.set({ url: origin, name, value: '1', ...(which === 'sos' ? { domain: '.showsonsale.com' } : {}), expirationDate: Date.now() / 1000 + 3600 });
     }
   }
+  loadAllExt().catch(e => log('extensions', e.message));
   createWindow();
   try { tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'icon.png')).resize({ width: 16, height: 16 })); tray.setToolTip('Sift'); tray.on('click', showWindow); tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Open Sift', click: showWindow }, { label: 'Scan now', click: () => scan(true) }, { type: 'separator' }, { label: 'Quit', click: () => { quitting = true; app.quit(); } }])); } catch { /* no tray here */ }
   src.dataiqSignedIn(ses('dataiq')).then(async ok => { if (!ok && await autoSignIn('dataiq')) return; account('dataiq', ok ? 'ok' : 'out'); });
