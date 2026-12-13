@@ -282,7 +282,7 @@ function settingsHtml() {
     <h3>Website</h3>
     ${webHtml()}
     <h3>Extensions (advanced)</h3>
-    ${(S.extensions || []).map(x => `<div class="field"><span>${esc(x.name || x.path)}${x.version ? ' ' + esc(x.version) : ''}<small>${x.error ? 'Could not load: ' + esc(x.error) : 'Loaded in the DataIQ, TicketMetric, Vivid and Shows On Sale windows'} · ${esc(x.path)}</small></span><span class="acct"><button data-act="rmExt" data-path="${esc(x.path)}">Remove</button></span></div>`).join('') || '<div class="hint">None added. Add the folder of an unpacked extension (the one with manifest.json). Sift loads it in its own browser windows. Only part of the Chrome extension system works here.</div>'}
+    ${(S.extensions || []).map(x => `<div class="field"><span>${esc(x.name || x.path)}${x.version ? ' ' + esc(x.version) : ''}<small>${x.error ? 'Could not load: ' + esc(x.error) : 'Loaded in the DataIQ, TicketMetric, Vivid and Shows On Sale windows. Each keeps its own saved settings for it'} · ${esc(x.path)}</small></span><span class="acct">${x.error ? '' : [['tm', 'TicketMetric'], ['dataiq', 'DataIQ'], ['vivid', 'Vivid'], ['sos', 'Shows On Sale']].map(([w, n]) => `<button data-act="extOpt" data-which="${w}" data-path="${esc(x.path)}" title="Open this extension's settings in the ${n} browser">${n} settings</button>`).join(' ')} <button data-act="rmExt" data-path="${esc(x.path)}">Remove</button></span></div>`).join('') || '<div class="hint">None added. Add the folder of an unpacked extension (the one with manifest.json). Sift loads it in its own browser windows. Only part of the Chrome extension system works here.</div>'}
     <div class="field"><span>Add your own extension<small>New ones start working in windows opened after you add them</small></span><span class="acct"><button data-act="addExt">Add folder…</button></span></div>
     <h3>About</h3>
     <div class="field"><span>Sift version ${esc(S.runtime.version)}<small>${esc(S.runtime.updateNote || 'Updates itself from GitHub')}</small></span><span class="acct"><button data-act="checkUpdate">Check for updates</button><button data-act="openLog">Open log</button></span></div>
@@ -390,6 +390,7 @@ document.addEventListener('click', async e => {
     case 'settings': ui.settings = true; $('#modal').innerHTML = settingsHtml(); return render();
     case 'closeSettings': ui.settings = false; return render();
     case 'addExt': return call('addExtension');
+    case 'extOpt': return call('extOptions', t.dataset.path, t.dataset.which);
     case 'rmExt': return call('removeExtension', t.dataset.path);
     case 'signin': case 'signout': return call(act, t.dataset.which);
     case 'checkUpdate': case 'openLog': return call(act);

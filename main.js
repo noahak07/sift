@@ -136,6 +136,18 @@ async function loadExt(p) {
   } catch (e) { out.error = String(e.message || e).replace(/\s+/g, ' ').slice(0, 200); log('extension', p, out.error); }
   return out;
 }
+// Opens an extension's toolbar popup (the dropdown under its pinned icon), or its settings page when it has no popup, in a Sift window. Each site's browser keeps its own copy of an extension's saved settings, so you choose which one to set up.
+function extOptions(p, which) {
+  p = String(p); which = EXT_SESSIONS.includes(which) ? which : 'tm';
+  const id = (extIds.get(p) || []).find(x => x[0] === which);
+  if (!id) throw new Error('This extension is not loaded yet. Check the error under it in Settings.');
+  const m = JSON.parse(fs.readFileSync(path.join(p, 'manifest.json'), 'utf8'));
+  const page = (m.action && m.action.default_popup) || (m.browser_action && m.browser_action.default_popup) || (m.options_ui && m.options_ui.page) || m.options_page;
+  if (!page) throw new Error('This extension has no settings page or popup to open.');
+  const w = new BrowserWindow({ width: 560, height: 760, parent: win || undefined, title: (m.name || 'Extension') + ' settings (' + ({ dataiq: 'DataIQ', tm: 'TicketMetric', vivid: 'Vivid Seats', sos: 'Shows On Sale' })[which] + ')', autoHideMenuBar: true, webPreferences: { partition: PART[which], sandbox: true, contextIsolation: true } });
+  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  w.loadURL('chrome-extension://' + id[1] + '/' + String(page).replace(/^\/+/, '')).catch(() => {});
+}
 async function loadAllExt() { for (const x of S.extensions || []) Object.assign(x, await loadExt(x.path)); pushRt(); }
 
 /* ---------- sessions and windows ---------- */
@@ -1226,6 +1238,7 @@ const actions = {
     if (S.extensions.some(x => x.path === p)) return;
     S.extensions.push(await loadExt(p)); save(); push();
   },
+  extOptions: async (p, which) => { try { extOptions(p, which); } catch (e) { dialog.showMessageBox(win || undefined, { type: 'info', message: e.message }); } },
   removeExtension: async p => {
     p = String(p); S.extensions = (S.extensions || []).filter(x => x.path !== p);
     for (const [w, id] of extIds.get(p) || []) { try { const s = ses(w); await (s.extensions ? s.extensions.removeExtension(id) : s.removeExtension(id)); } catch { /* already gone */ } }
