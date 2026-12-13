@@ -315,6 +315,7 @@ function render() {
   document.querySelectorAll('#tabs [data-tab]').forEach(t => t.classList.toggle('on', t.dataset.tab === ui.tab));
   $('#filters').hidden = ui.tab === 'saved';
   $('#getinbox').hidden = ui.tab !== 'picks'; $('#soldbox').hidden = ui.tab !== 'picks';
+  $('#countrybox').hidden = ui.tab !== 'picks'; $('#country').value = S.settings.naOnly === false ? 'all' : 'na';
   $('#tally').hidden = ui.tab !== 'picks';
   if (ui.tab === 'picks') { const t = cached('tally', [ver], () => L.pickStats(S)); const o = [[t.slow, `sold under ${set.min7} in 7 days`], [t.soon, `less than ${set.minDays} days away`], [t.parking, 'parking passes'], [t.abroad, 'outside the US and Canada'], [t.hidden, 'hidden by you'],].filter(x => x[0]);
     setHtml($('#tally'), `DataIQ has ${num(t.total)} shows. ${num(t.shown)} match your settings. Left out: ${o.map(x => num(x[0]) + ' ' + x[1]).join(', ') || 'none'}.`); }
@@ -445,6 +446,7 @@ document.addEventListener('change', e => {
 });
 let qTimer = null;
 const gin = () => { ui.gmin = Math.max(0, Number($('#gmin').value) || 0); ui.smin = Math.max(0, Number($('#smin').value) || 0); ui.sdays = $('#sdays').value; ui.limit = 40; clearTimeout(qTimer); qTimer = setTimeout(render, 200); };
+$('#country').addEventListener('change', e => { S.settings.naOnly = e.target.value === 'na'; ver++; ui.limit = 40; render(); call('setSetting', 'naOnly', S.settings.naOnly); });
 $('#gmin').addEventListener('input', gin); $('#smin').addEventListener('input', gin); $('#sdays').addEventListener('change', gin);
 $('#q').addEventListener('input', e => { ui.q = e.target.value; ui.limit = 40; clearTimeout(qTimer); qTimer = setTimeout(render, 140); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (ui.settings) ui.settings = false; else ui.open = null; render(); } });

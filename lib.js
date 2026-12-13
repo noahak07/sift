@@ -278,7 +278,7 @@ function summarizeSales(sales) {
 
 // The list of shows to show, after every filter. Used by the window and by the scan (to choose what to check closely).
 // US states, DC, territories and Canadian provinces. Shows anywhere else (or with no state given) are left out while "US and Canada only" is on.
-const NA_CODES = new Set('AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY PR VI GU AS MP AB BC MB NB NL NS NT NU ON PE QC SK YT'.split(' '));
+const NA_CODES = new Set('AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY AB BC MB NB NL NS NT NU ON PE QC SK YT'.split(' '));
 const inNA = e => NA_CODES.has(String(e.state || '').trim().toUpperCase());
 function pickList(S, f) {
   const set = S.settings, from = new Date(Date.now() + set.minDays * 864e5).toISOString().slice(0, 10), q = norm(f.q || '');

@@ -25,7 +25,7 @@ const api = async (path, body) => {
 };
 
 const st = { page: { rows: [], total: 0, base: 0, counts: {}, stats: {}, loading: false, err: '' }, known: {}, savedRows: [], me: null, office: { name: '', hidden: { shows: {}, artists: {} }, saved: {} }, data: null, logos: {}, sales: {}, asked: new Set(), users: [], offices: [], offInfo: [], showPw: false, msg: '', timer: null };
-const ui = { tab: 'picks', site: 'All', q: '', sort: 'score', gmin: 0, smin: 0, sdays: 's7', limit: 40, salesF: {}, salesOpen: {} };
+const ui = { tab: 'picks', site: 'All', country: 'na', q: '', sort: 'score', gmin: 0, smin: 0, sdays: 's7', limit: 40, salesF: {}, salesOpen: {} };
 const oh = () => st.office.hidden;
 
 /* ---------- cards (same markup as the app) ---------- */
@@ -128,7 +128,7 @@ function render() {
   $('#scantext').textContent = st.data ? 'Last scan ' + ago(st.data.updated) : 'Loading…';
   document.querySelectorAll('#tabs [data-tab]').forEach(t => t.classList.toggle('on', t.dataset.tab === ui.tab));
   const main = $('#list'), filt = ui.tab === 'picks' || ui.tab === 'soon';
-  $('#filters').hidden = !filt; $('#getinbox').hidden = ui.tab !== 'picks'; $('#soldbox').hidden = ui.tab !== 'picks'; $('#tally').hidden = ui.tab !== 'picks';
+  $('#filters').hidden = !filt; $('#getinbox').hidden = ui.tab !== 'picks'; $('#soldbox').hidden = ui.tab !== 'picks'; $('#countrybox').hidden = ui.tab !== 'picks'; $('#tally').hidden = ui.tab !== 'picks';
   if (ui.tab === 'people') { main.__h = null; return; }
   if (!st.data) { setHtml(main, '<div class="empty">Loading…</div>'); return; }
   const D = st.data;
@@ -223,16 +223,28 @@ function changePassword() {
 /* ---------- office actions (shared with everyone in the office) ---------- */
 const officeCall = async (path, body) => { try { st.office = await api(path, body); render(); if (/hide/.test(path)) loadPicks(true); if (ui.tab === 'saved') loadSaved(); } catch (x) { lost(x); } };
 const findEv = id => st.known[id] || (st.data && st.data.onsale.find(e => e.id === id)) || null;
-async function loadOffice() { try { const o = await api('/api/office'), was = JSON.stringify(st.office.hidden); st.office = o; if (st.me && ui.tab !== 'people') { render(); if (was !== JSON.stringify(o.hidden) && st.page.loaded) loadPicks(true); } } catch (x) { lost(x); } }
+async function loadOffice() {
+  try {
+    const o = await api('/api/office'), was = JSON.stringify(st.office.hidden); st.office = o; const sp = o.stamp || {};
+    if (sp.ver) { if (!st.ver) st.ver = sp.ver; else if (st.ver !== sp.ver) { location.reload(); return; } } // a new version of the site is out: reload to get it
+    let fresh = false; if (sp.pushedAt && st.data && sp.pushedAt !== st.data.pushedAt) { fresh = true; await loadData(); }
+    if (st.me && ui.tab !== 'people') { render(); if ((fresh || was !== JSON.stringify(o.hidden)) && st.page.loaded && ui.tab === 'picks') loadPicks(true); }
+  } catch (x) { lost(x); }
+}
 async function loadData() { try { st.data = await api('/api/data'); render(); } catch (x) { lost(x); } }
 let pickSeq = 0;
 async function loadPicks(reset = true) {
   const P = st.page, seq = ++pickSeq, offset = reset ? 0 : P.rows.length;
-  const qs = new URLSearchParams({ site: ui.site, q: ui.q, sort: ui.sort, gmin: ui.gmin || '', smin: ui.smin || '', sdays: ui.sdays, offset });
+  const qs = new URLSearchParams({ site: ui.site, q: ui.q, sort: ui.sort, gmin: ui.gmin || '', smin: ui.smin || '', sdays: ui.sdays, country: ui.country, offset });
+  // The last answer for the same filters is shown at once while the fresh one loads.
+  const hid = st.office && st.office.hidden ? Object.keys(st.office.hidden.shows || {}).length + ':' + Object.keys(st.office.hidden.artists || {}).length : '', ck = qs.toString().replace(/&offset=\d+$/, '') + '|' + ((st.data && st.data.pushedAt) || 0) + '|' + hid;
+  const pc = st.pc = st.pc || new Map(), hit = reset && pc.get(ck);
   P.loading = true; if (reset) P.err = '';
+  if (hit) { Object.assign(P, hit, { loaded: true }); render(); }
   try {
     const r = await api('/api/picks?' + qs);
     if (seq !== pickSeq) return;
+    if (reset) { pc.set(ck, { rows: r.rows, total: r.total, base: r.base, counts: r.counts, stats: r.stats, minDays: r.minDays, min7: r.min7, capped: !!r.capped }); if (pc.size > 40) pc.delete(pc.keys().next().value); }
     P.rows = reset ? r.rows : P.rows.concat(r.rows); Object.assign(P, { total: r.total, base: r.base, counts: r.counts, stats: r.stats, minDays: r.minDays, min7: r.min7, capped: !!r.capped, loaded: true, loading: false, err: '' });
     for (const e of r.rows) st.known[e.id] = e;
   } catch (x) { if (seq !== pickSeq) return; P.loading = false; if (x.status === 401) return lost(x); P.err = x.message; }
@@ -273,6 +285,7 @@ document.addEventListener('change', ev => {
 });
 let qTimer = null;
 const gin = () => { ui.gmin = Math.max(0, Number($('#gmin').value) || 0); ui.smin = Math.max(0, Number($('#smin').value) || 0); ui.sdays = $('#sdays').value; ui.limit = 40; clearTimeout(qTimer); qTimer = setTimeout(() => { render(); if (ui.tab === 'picks') loadPicks(true); }, 450); };
+$('#country').addEventListener('change', e => { ui.country = e.target.value === 'all' ? 'all' : 'na'; ui.limit = 40; if (ui.tab === 'picks') loadPicks(true); });
 $('#gmin').addEventListener('input', gin); $('#smin').addEventListener('input', gin); $('#sdays').addEventListener('change', gin);
 $('#q').addEventListener('input', e => { ui.q = e.target.value; ui.limit = 40; clearTimeout(qTimer); qTimer = setTimeout(() => { render(); if (ui.tab === 'picks') loadPicks(true); }, 450); });
 $('#signout').addEventListener('click', async () => { try { await api('/api/logout', {}); } catch { /* gone */ } clearInterval(st.timer); loginView(); });

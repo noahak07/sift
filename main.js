@@ -1050,7 +1050,7 @@ const webEvent = e => {
 };
 // The website never gets the whole list: it asks for one page of 40 shows at a time, already filtered here.
 function webPicks(o) {
-  const SS = { ...S, hiddenShows: o.hs, hiddenArtists: o.ha };
+  const SS = { ...S, settings: { ...S.settings, naOnly: o.country ? o.country !== 'all' : S.settings.naOnly !== false }, hiddenShows: o.hs, hiddenArtists: o.ha };
   const base = L.pickList(SS, { site: 'All', q: o.q, gmin: o.gmin, smin: o.smin, sdays: o.sdays }), counts = {};
   for (const e of base) { const k = L.catOf(e); counts[k] = (counts[k] || 0) + 1; }
   const list = o.site === 'All' ? base : base.filter(e => L.catOf(e) === o.site);
@@ -1077,9 +1077,10 @@ function webSales(ids) { const out = {}; for (const id of ids.slice(0, 40)) { co
 // Sift sends each new scan to a small always-on server (Render + Upstash, both free). Only the website's own page data goes there, never a login or key from this PC.
 hostCfg = () => { const c = readCreds().host; return c && c.u && c.p ? { url: String(c.u).replace(/\/+$/, ''), token: c.p } : null; };
 function hostPayload() {
-  const events = picks().map(webEvent), sales = {};
+  const all = { ...S, settings: { ...S.settings, naOnly: false } }; // everything goes up; each viewer chooses All or US and CA only on the site
+  const events = L.pickList(all, { site: 'All', q: '' }).map(webEvent), sales = {};
   for (const e of events) { const x = salesOf(e.id); if (x) sales[e.id] = x; }
-  return { updated: S.lastScan || 0, onsaleAt: (S.onsale && S.onsale.at) || 0, events, onsale: webOnsale(), sales, logos: logosOnce || {}, stats: L.pickStats(S), minDays: S.settings.minDays, min7: S.settings.min7, naOnly: S.settings.naOnly !== false };
+  return { updated: S.lastScan || 0, onsaleAt: (S.onsale && S.onsale.at) || 0, events, onsale: webOnsale(), sales, logos: logosOnce || {}, stats: L.pickStats(all), minDays: S.settings.minDays, min7: S.settings.min7 };
 }
 let logosOnce = null; logosReady.then(l => { logosOnce = l; }).catch(() => {});
 async function hostPush(force) {
@@ -1088,8 +1089,11 @@ async function hostPush(force) {
   if (host.busy) return;
   const sig = [S.lastScan, S.onsale && S.onsale.at, Object.keys(SALES).length, S.settings.minDays, S.settings.min7, Object.keys(S.hiddenShows).length, Object.keys(S.hiddenArtists).length, S.events.length].join('|');
   const now = Date.now();
-  if (!force && !(sig !== host.sig && now - host.last > 30 * 60e3) && now - host.last < 90 * 60e3) {
-    if (now - host.last > 10 * 60e3 && now - host.ping > 10 * 60e3) { host.ping = now; require('electron').net.fetch(cfg.url + '/health').catch(() => {}); } // keeps the free server awake while Sift is open
+  if (!force && !(sig !== host.sig && now - host.last > 5 * 60e3) && now - host.last < 90 * 60e3) {
+    if (host.state === 'ok' && now - host.ping > 5 * 60e3) { // keeps the free server awake while Sift is open, and notices if it restarted and lost the scan
+      host.ping = now;
+      require('electron').net.fetch(cfg.url + '/health').then(r => { const at = Number(r.headers.get('x-pushed-at')); if (r.ok && Number.isFinite(at) && at < host.at - 5 * 60e3) { host.last = 0; host.sig = ''; } }).catch(() => {});
+    }
     return;
   }
   host.busy = true; host.state = 'sending'; host.note = 'Sending the latest scan…'; pushRt();

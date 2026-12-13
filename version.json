@@ -1,5 +1,5 @@
 {
- "version": "1.0.40",
+ "version": "1.0.41",
  "files": [
   {
    "path": "ai.js",
@@ -15,15 +15,15 @@
   },
   {
    "path": "lib.js",
-   "sha256": "c8783ae2c2d4425b0620c7741f0ceeac38c6c7a4a930d223c4a998fcdbbbd9e4"
+   "sha256": "d873a45b9e1ca8552df96cbdcf6cd40d22b958a87440e60f159cffd68170c713"
   },
   {
    "path": "main.js",
-   "sha256": "797ac4fa04e6c3fd187cfe9d76e308071a294e3a0e284d3a8dc08e305a4b16c5"
+   "sha256": "dc5058f07ee777097a3e22a4a66e102709b6d5981c24df9ea8bcbb32cbf04833"
   },
   {
    "path": "package.json",
-   "sha256": "aa7a53af4c4bcd89c9ceea593aef0c49c138b7960b6c2bf4297f2c0f5140ba28"
+   "sha256": "82f1b68d80918d41ce593b4165fce8ed8dd34bbed2d2dbcbda3712f98cb04028"
   },
   {
    "path": "preload.js",
@@ -51,11 +51,11 @@
   },
   {
    "path": "web.js",
-   "sha256": "9cffdd71afc63c5c369a55e370ae4764d8a2925600d03095df27836c23db390d"
+   "sha256": "427601caefd03abc84fefba72690be16521643a752693f4321728b541750e7f9"
   },
   {
    "path": "ui/index.html",
-   "sha256": "c618794d715699d2f39ea84091ec2979591715b8f277b227167addd236641b6c"
+   "sha256": "5890e6f7233108f6dcf92c1810749e3a4f31008f9488b4cadbc10eacd9e668ce"
   },
   {
    "path": "ui/ui.css",
@@ -63,23 +63,27 @@
   },
   {
    "path": "ui/ui.js",
-   "sha256": "7dde07a923a6f29e31a710b972f685a27ede1071919eb24391f13fe2a3c49a67"
+   "sha256": "31674ebde3ade8026baa5daed40958a9dcbd21572480f7cd49496a35fa17313f"
   },
   {
    "path": "web/app.js",
-   "sha256": "d527b5d9d483c4bbc4448752bbaf2e2cbcd8a1fcbf6951d1354b3bb706fcd66e"
+   "sha256": "9636641653516b797a834f179b5583b74cc601ec2c8b67a48e575a84d6f14a01"
   },
   {
    "path": "web/index.html",
-   "sha256": "6696b1a5a2076234f3b42ecc01dc55c8ba5d0c70518c47c06fc7043334d6313f"
+   "sha256": "562b673ca3364f21a7c67505d379fa3c062db4a7f63bedd4c88d89aef23e2082"
   },
   {
    "path": "web/style.css",
    "sha256": "9fb9943501ee4564ec95db5b66401f8ea8908e6f502db159b62ebe556f3fb616"
   },
   {
+   "path": "host/main.js",
+   "sha256": "e70ac7d94c24d09a4cea75166b52aebeed6b01dae7cf3083b2253f686aba15f2"
+  },
+  {
    "path": "host/server.js",
-   "sha256": "caed2ded89224c9a708bb12a870bc5ae583704d928ffd428c0238df3a40db043"
+   "sha256": "71641f666ef4f9f34a996e8ec42a7fbca35124a8f15035efa5d0ef06b65f7f9d"
   }
  ]
 }
