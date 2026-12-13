@@ -294,7 +294,7 @@ $('#signout').addEventListener('click', async () => { try { await api('/api/logo
 $('#pwbtn').addEventListener('click', changePassword);
 
 // Copying and right-click are switched off on the picks.
-for (const ev of ['copy', 'cut', 'contextmenu', 'dragstart']) document.addEventListener(ev, e => { if (!/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) e.preventDefault(); });
+for (const ev of ['copy', 'cut', 'contextmenu', 'dragstart']) document.addEventListener(ev, e => { if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return; if (ev === 'dragstart' && e.target.closest && e.target.closest('a[data-open]')) return; e.preventDefault(); });
 async function boot() {
   try { st.me = await api('/api/me'); } catch { return loginView(); }
   $('#login').hidden = true; await Promise.all([loadOffice(), loadData(), loadPicks(true)]); loadLogos(); render();
