@@ -148,7 +148,7 @@ function allList() {
   return cached('all', [ver, ui.q, ui.sort], () => {
     const up = new Map(S.upcoming.map(x => [keyOf(x), x]));
     const rows = [];
-    for (const e of S.events) { if (L.isParking(e.name)) continue; const x = up.get(keyOf(e)); rows.push({ ...e, from: e.siteHow === 'confirmed' || e.siteHow === 'ai' || e.siteHow === 'sos' || x ? 'Both' : 'DataIQ', sale: x ? x.sale : '', maxPrice: x ? x.maxPrice : null }); }
+    for (const e of S.events) { if (L.isParking(e.name)) continue; const x = up.get(keyOf(e)); rows.push({ ...e, from: e.siteHow === 'confirmed' || e.siteHow === 'ai' || e.siteHow === 'sos' || e.siteHow === 'pinned' || x ? 'Both' : 'DataIQ', sale: x ? x.sale : '', maxPrice: x ? x.maxPrice : null }); }
     for (const t of S.tmOnly || []) rows.push({ ...t, siteHow: 'confirmed', from: 'TicketMetric' });
     const q = L.norm(ui.q || '');
     const list = rows.filter(r => !q || L.norm(r.name + ' ' + r.venue + ' ' + (r.city || '')).includes(q));
@@ -281,6 +281,9 @@ function settingsHtml() {
     <div class="field"><span>${Object.keys(s.lists).map(m => `<label class="chk" style="display:inline-flex;margin-right:14px"><input type="checkbox" data-list="${esc(m)}" ${s.lists[m] ? 'checked' : ''}> ${esc(m)}</label>`).join('')}</span></div>
     <h3>Website</h3>
     ${webHtml()}
+    <h3>Fix links with a list</h3>
+    <div class="field"><span>Export shows that need a link<small>A spreadsheet of shows with a missing, guessed or wrong link, best picks first. Fill the correct_url column in</small></span><span class="acct"><button data-act="exportLinks">Export…</button></span></div>
+    <div class="field"><span>Import the fixed list<small>Links in the correct_url column are pinned to their shows, and later scans leave them alone</small></span><span class="acct"><button data-act="importLinks">Import…</button></span></div>
     <h3>Extensions (advanced)</h3>
     ${(S.extensions || []).map(x => `<div class="field"><span>${esc(x.name || x.path)}${x.version ? ' ' + esc(x.version) : ''}<small>${x.error ? 'Could not load: ' + esc(x.error) : 'Loaded in the DataIQ, TicketMetric, Vivid and Shows On Sale windows. Each keeps its own saved settings for it'} · ${esc(x.path)}</small></span><span class="acct">${x.error ? '' : [['tm', 'TicketMetric'], ['dataiq', 'DataIQ'], ['vivid', 'Vivid'], ['sos', 'Shows On Sale']].map(([w, n]) => `<button data-act="extOpt" data-which="${w}" data-path="${esc(x.path)}" title="Open this extension's settings in the ${n} browser">${n} settings</button>`).join(' ')} <button data-act="rmExt" data-path="${esc(x.path)}">Remove</button></span></div>`).join('') || '<div class="hint">None added. Add the folder of an unpacked extension (the one with manifest.json). Sift loads it in its own browser windows. Only part of the Chrome extension system works here.</div>'}
     <div class="field"><span>Add your own extension<small>New ones start working in windows opened after you add them</small></span><span class="acct"><button data-act="addExt">Add folder…</button></span></div>
@@ -389,6 +392,8 @@ document.addEventListener('click', async e => {
     case 'scan': case 'stop': case 'refreshOnsale': return call(act);
     case 'settings': ui.settings = true; $('#modal').innerHTML = settingsHtml(); return render();
     case 'closeSettings': ui.settings = false; return render();
+    case 'exportLinks': return call('exportLinks');
+    case 'importLinks': return call('importLinks');
     case 'addExt': return call('addExtension');
     case 'extOpt': return call('extOptions', t.dataset.path, t.dataset.which);
     case 'rmExt': return call('removeExtension', t.dataset.path);

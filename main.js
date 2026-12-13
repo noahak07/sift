@@ -52,7 +52,7 @@ function loadState() {
   let o = {};
   try { o = JSON.parse(fs.readFileSync(stateFile(), 'utf8')); } catch { /* first run */ }
   S = { ...S, ...o };
-  S.onsale = S.onsale || { date: '', at: 0, rows: [] }; S.urlChecks = S.urlChecks || {}; S.aiVivid = S.aiVivid || {}; S.ai = S.ai || { day: '', n: 0, found: 0, searches: 0 }; S.tmapi = S.tmapi || { day: '', n: 0, found: 0 };
+  S.onsale = S.onsale || { date: '', at: 0, rows: [] }; S.urlChecks = S.urlChecks || {}; S.pins = S.pins || {}; S.aiVivid = S.aiVivid || {}; S.ai = S.ai || { day: '', n: 0, found: 0, searches: 0 }; S.tmapi = S.tmapi || { day: '', n: 0, found: 0 };
   S.settings = { ...DEFAULTS, ...(o.settings || {}), lists: { ...DEFAULTS.lists, ...((o.settings || {}).lists || {}) } };
   // One-time move from the old small limits to "every show" (0).
   // Drop guessed Ticketmaster pages saved by older versions: ids starting with Z are not real page addresses (they give a 404).
@@ -122,6 +122,48 @@ const snapshot = () => {
 function prog(text, pct) { rt.text = text; if (pct != null) rt.pct = pct; pushRt(); }
 function source(name, state, note) { rt.sources[name] = { state, note }; if (state === 'bad') log('source problem', name, note); pushRt(); }
 function account(which, state) { rt.accounts[which] = state; pushRt(); }
+
+/* ---------- fix links with a list ---------- */
+const linkState = e => e.siteHow === 'pinned' ? 'pinned' : e.tmBad ? 'wrong' : !e.url || e.urlFallback ? 'missing' : (e.siteHow === 'id' && !(S.urlChecks[e.tmId] && S.urlChecks[e.tmId].ok === true)) ? 'guess' : 'good';
+const csvCell = v => { v = v == null ? '' : String(v); return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+function parseCsv(text) {
+  const rows = []; let row = [], cur = '', q = false; text = String(text).replace(/^\uFEFF/, '');
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
+    else if (c === '"') q = true;
+    else if (c === ',') { row.push(cur); cur = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cur); cur = ''; if (row.some(x => x !== '')) rows.push(row); row = []; }
+    else cur += c;
+  }
+  row.push(cur); if (row.some(x => x !== '')) rows.push(row);
+  return rows;
+}
+const LINK_COLS = ['id', 'rank', 'status', 'name', 'venue', 'city', 'state', 'date', 'sold_7d', 'get_in', 'site_now', 'url_now', 'correct_url'];
+function exportLinks() {
+  const list = L.pickList(S, { site: 'All', q: '' }).map(e => ({ e, st: linkState(e) })).filter(x => x.st !== 'good' && x.st !== 'pinned');
+  const lines = [LINK_COLS.join(',')];
+  list.forEach(({ e, st }, i) => lines.push([e.id, i + 1, st, e.name, e.venue, e.city, e.state, e.day, e.s7, e.getin == null ? '' : e.getin, e.site === 'Unknown' ? '' : e.site, e.url || '', ''].map(csvCell).join(',')));
+  const file = path.join(app.getPath('userData'), 'links-export.csv');
+  fs.writeFileSync(file, '\uFEFF' + lines.join('\r\n') + '\r\n');
+  return { file, n: list.length };
+}
+function importLinkList(file) {
+  const rows = parseCsv(fs.readFileSync(file, 'utf8'));
+  const head = (rows.shift() || []).map(x => String(x).trim().toLowerCase()), ci = head.indexOf('id'), cu = head.indexOf('correct_url');
+  if (ci < 0 || cu < 0) throw new Error('This file needs the columns id and correct_url (use the file from Export).');
+  const byId = new Map(S.events.map(e => [String(e.id), e])); let pinned = 0, skipped = 0, unknown = 0;
+  for (const r of rows) {
+    const url = String(r[cu] || '').trim(); if (!url) continue;
+    if (!/^https:\/\/[^\s]+$/i.test(url) || url.length > 600) { skipped++; continue; }
+    const e = byId.get(String(r[ci]).trim()); if (!e) { unknown++; continue; }
+    S.pins[e.id] = { url, site: L.siteName(L.siteFromUrl(url)) || L.siteFromUrl(url) || 'Other', name: e.name, day: e.day, at: Date.now() };
+    pinned++;
+  }
+  retag(); save(); push();
+  log('imported links', file, pinned, 'pinned', skipped, 'skipped', unknown, 'unknown');
+  return { pinned, skipped, unknown };
+}
 
 /* ---------- your own browser extensions ---------- */
 // Unpacked extension folders (the ones with a manifest.json) are loaded into Sift's browser windows. Electron supports only part of the Chrome extension system, so a few extensions will not work.
@@ -355,6 +397,8 @@ function scoreEvents(raw) {
 function retag() {
   for (const e of S.events) { const c = S.urlChecks[e.tmId]; e.tmBad = !!(c && c.ok === false); if (!e.vsId && S.aiVivid[vkey(e)]) { e.vsId = S.aiVivid[vkey(e)]; e.vsHow = 'ai'; } }
   L.tagSites(S.events, S.known, S.venueSites);
+  // Links you imported from the fix-links list stay on their shows through every scan and every finder.
+  for (const e of S.events) { const p = S.pins && S.pins[e.id]; if (p && p.url) { e.url = p.url; e.urlFallback = false; e.site = p.site || 'Other'; e.siteHow = 'pinned'; } }
   // Shows TicketMetric knows about that DataIQ does not list, so the All shows tab can hold both sources.
   const have = new Set(S.events.map(e => e.day + '|' + L.norm(e.venue) + '|' + L.artistKey(e.name)));
   const up = new Map(S.upcoming.map(u => [u.day + '|' + L.norm(u.venue) + '|' + L.artistKey(u.name), u]));
@@ -1223,6 +1267,7 @@ const actions = {
   wrongUrl: id => {
     const e = S.events.find(x => String(x.id) === String(id)); if (!e) return;
     const bad = e.url || '';
+    if (S.pins) delete S.pins[e.id];
     if (HEX.test(e.tmId || '')) S.urlChecks[e.tmId] = { ok: false, at: Date.now(), manual: 1 };
     e.tmBad = true;
     S.known = (S.known || []).filter(k => !(k.day === e.day && (L.sameEvent(k, e) || (bad && k.url === bad)))); // forget what was learned about this show's page, so the finders look again
@@ -1230,6 +1275,21 @@ const actions = {
     if (S.details[e.id]) delete S.details[e.id].aiTried;
     log('marked wrong url', e.name, '|', e.day, '|', bad);
     retag(); save(); push();
+  },
+  exportLinks: async () => {
+    try {
+      const r = exportLinks();
+      if (!process.env.SIFT_TEST) shell.showItemInFolder(r.file);
+      if (!process.env.SIFT_TEST) await dialog.showMessageBox(win || undefined, { type: 'info', message: r.n + ' shows need a link.', detail: 'Saved as ' + r.file + '. Fill in the correct_url column, then use Import.' });
+    } catch (e) { log('export links failed', e.message); if (!process.env.SIFT_TEST) dialog.showErrorBox('Could not export', String(e.message || e)); }
+  },
+  importLinks: async () => {
+    try {
+      const r = process.env.SIFT_TEST && process.env.SIFT_TEST_IMPORT ? { filePaths: [process.env.SIFT_TEST_IMPORT] } : await dialog.showOpenDialog(win || undefined, { title: 'Pick the fixed list', defaultPath: app.getPath('userData'), properties: ['openFile'], filters: [{ name: 'Spreadsheet (CSV)', extensions: ['csv'] }] });
+      if (r.canceled || !r.filePaths[0]) return;
+      const o = importLinkList(r.filePaths[0]);
+      if (!process.env.SIFT_TEST) await dialog.showMessageBox(win || undefined, { type: 'info', message: o.pinned + ' links pinned.', detail: (o.skipped ? o.skipped + ' rows had a link that is not a full https address. ' : '') + (o.unknown ? o.unknown + ' rows were for shows that are no longer in the list.' : '') });
+    } catch (e) { log('import links failed', e.message); if (!process.env.SIFT_TEST) dialog.showErrorBox('Could not import', String(e.message || e)); }
   },
   addExtension: async () => {
     const r = await dialog.showOpenDialog(win || undefined, { title: 'Pick the extension folder (the one that has manifest.json in it)', properties: ['openDirectory'] });
