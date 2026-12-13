@@ -12,9 +12,11 @@ const NAME_OK = /^[a-z0-9._-]{2,32}$/;
 const OFFICE_OK = /^[\p{L}\p{N} .&'_-]{1,40}$/u;
 const MAIN = 'Main';
 const DAY = 864e5;
-const ASSETS = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/style.css': ['style.css', 'text/css; charset=utf-8'] };
+// The website uses the app's own stylesheet and logic (lib.js) so the two look and filter the same.
+const ASSETS = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/style.css': ['style.css', 'text/css; charset=utf-8'], '/ui.css': ['ui.css', 'text/css; charset=utf-8'], '/lib.js': ['lib.js', 'text/javascript; charset=utf-8'] };
+const FILES = { 'index.html': 'web/index.html', 'app.js': 'web/app.js', 'style.css': 'web/style.css', 'ui.css': 'ui/ui.css', 'lib.js': 'lib.js' };
 
-function create({ file, getData, log = () => {} }) {
+function create({ file, getData, getPicks = () => ({ rows: [], total: 0, base: 0, counts: {}, stats: {} }), getByIds = () => [], getSales = () => ({}), getLogos = async () => ({}), log = () => {}, seal = () => null, unseal = () => null }) {
   let store = { users: {}, offices: {} };
   const sessions = new Map();   // token -> { user, exp }
   const fails = new Map();      // ip -> { n, until }
@@ -35,12 +37,15 @@ function create({ file, getData, log = () => {} }) {
   }
   const officeOf = user => ensureOffice(store.users[user] && store.users[user].office) || ensureOffice(MAIN);
   const officeView = o => ({ name: o.name, hidden: o.hidden, saved: o.saved });
-  const officeNames = () => [...new Set([MAIN, ...Object.values(store.users).map(u => u.office || MAIN)])].sort((a, b) => a.localeCompare(b));
+  const officeNames = () => { const m = new Map([[okey(MAIN), MAIN]]); for (const o of Object.values(store.offices)) m.set(okey(o.name), o.name); for (const u of Object.values(store.users)) m.set(okey(u.office || MAIN), u.office || MAIN); return [...m.values()].sort((a, b) => a.localeCompare(b)); };
+  const officeInfo = () => officeNames().map(n => ({ name: n, people: Object.values(store.users).filter(u => okey(u.office || MAIN) === okey(n)).length }));
+  const snap = () => ({ users: listUsers(), offices: officeNames(), officeInfo: officeInfo(), publicUrl });
   const kicked = new Map();     // token -> when. Browsers that were signed out because the same login was used somewhere else.
 
   const hash = (pass, salt) => new Promise((res, rej) => crypto.scrypt(String(pass), salt, 32, { N: 16384, r: 8, p: 1 }, (e, k) => e ? rej(e) : res(k)));
   const DUMMY = crypto.randomBytes(16);
-  async function makeUser(pass, role, office) { const salt = crypto.randomBytes(16); return { salt: salt.toString('hex'), hash: (await hash(pass, salt)).toString('hex'), role, office: office || MAIN, created: Date.now(), last: 0, disabled: false }; }
+  // The master can see each person's password, so a viewer's password is also kept encrypted by Windows (never as plain text in the file). Login itself only checks the hash.
+  async function makeUser(pass, role, office) { const salt = crypto.randomBytes(16); const u = { salt: salt.toString('hex'), hash: (await hash(pass, salt)).toString('hex'), role, office: office || MAIN, created: Date.now(), last: 0, disabled: false }; if (role === 'viewer') { const s = seal(String(pass)); if (s) u.pw = s; } return u; }
   async function check(name, pass) {
     const u = store.users[name];
     const salt = u ? Buffer.from(u.salt, 'hex') : DUMMY;
@@ -48,7 +53,7 @@ function create({ file, getData, log = () => {} }) {
     return !!u && !u.disabled && got.length === 32 && crypto.timingSafeEqual(got, Buffer.from(u.hash, 'hex'));
   }
   const goodPass = p => typeof p === 'string' && p.length >= 8 && p.length <= 200;
-  const dropSessions = name => { for (const [t, s] of sessions) if (s.user === name) sessions.delete(t); };
+  const dropSessions = name => { for (const [t, s] of sessions) if (s.user === name) { sessions.delete(t); shown.delete(t); } };
 
   /* ----- what the app (not the website) can do ----- */
   async function setMaster(name, pass) {
@@ -60,7 +65,7 @@ function create({ file, getData, log = () => {} }) {
     const prev = store.users[name]; store.users[name] = await makeUser(pass, 'master', (prev && prev.office) || MAIN); ensureOffice(store.users[name].office); dropSessions(name); saveStore(); return 'ok';
   }
   const masterName = () => Object.keys(store.users).find(n => store.users[n].role === 'master') || '';
-  const listUsers = () => Object.entries(store.users).map(([n, u]) => ({ user: n, role: u.role, office: u.office || MAIN, disabled: !!u.disabled, created: u.created, last: u.last || 0 })).sort((a, b) => (a.role === 'master' ? -1 : 0) - (b.role === 'master' ? -1 : 0) || a.user.localeCompare(b.user));
+  const listUsers = () => Object.entries(store.users).map(([n, u]) => ({ user: n, role: u.role, office: u.office || MAIN, pass: u.role === 'viewer' && u.pw ? unseal(u.pw) : null, disabled: !!u.disabled, flag: u.flag || '', created: u.created, last: u.last || 0 })).sort((a, b) => (a.role === 'master' ? -1 : 0) - (b.role === 'master' ? -1 : 0) || a.user.localeCompare(b.user));
 
   /* ----- http plumbing ----- */
   const ipOf = req => {
@@ -70,8 +75,8 @@ function create({ file, getData, log = () => {} }) {
     }
     return a;
   };
-  const SEC = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY', 'Cross-Origin-Resource-Policy': 'same-origin',
-    'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" };
+  const SEC = { 'X-Robots-Tag': 'noindex, nofollow, noarchive, nosnippet, noimageindex', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY', 'Cross-Origin-Resource-Policy': 'same-origin',
+    'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" };
   const send = (res, code, body, type, extra) => {
     const buf = Buffer.isBuffer(body) ? body : Buffer.from(body);
     res.writeHead(code, { ...SEC, 'Content-Type': type, 'Content-Length': buf.length, 'Cache-Control': 'no-store', ...(extra || {}) }); res.end(buf);
@@ -99,12 +104,41 @@ function create({ file, getData, log = () => {} }) {
   const secure = req => req.headers['x-forwarded-proto'] === 'https' || !!req.socket.encrypted;
   const cookie = (v, req, age) => `sift_session=${v}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${age}${secure(req) ? '; Secure' : ''}`;
 
+
+  /* ----- keeping people from copying the data out ----- */
+  // What a visitor can get is one page of 40 shows at a time, only shows that were actually sent to them can have their sales opened,
+  // and every login has hourly limits. Going over the hard limit pauses the login and flags it for the master.
+  const BOT_UA = /curl|wget|python|scrapy|httpclient|headless|phantom|selenium|puppeteer|playwright|go-http|java\/|libwww|axios|node-fetch|undici|okhttp|postman|insomnia|httpie|aiohttp|requests|crawler|spider|bot\b/i;
+  const LIMITS = { all: 1500, picks: 150, sales: 500, saved: 60 };   // per login, per hour
+  const HARD = { all: 3000, picks: 400, sales: 1500 };               // far past anything a person does: auto-pause
+  const usage = new Map();      // user -> { start, all, picks, sales, saved }
+  const shown = new Map();      // token -> Set of show ids this browser was sent
+  const MAXOFFSET = 400;
+  function count(me, kind, n = 1) {
+    const now = Date.now(); let u = usage.get(me.name);
+    if (!u || now - u.start > 3600e3) { u = { start: now, all: 0, picks: 0, sales: 0, saved: 0 }; usage.set(me.name, u); }
+    u.all++; if (kind !== 'all') u[kind] += n;
+    const over = u.all > HARD.all || (HARD[kind] && u[kind] > HARD[kind]);
+    if (over && me.role !== 'master') {
+      const r = store.users[me.name]; if (r && !r.disabled) { r.disabled = true; r.flag = 'Paused automatically ' + new Date().toLocaleString() + ': downloaded far more than a person would.'; dropSessions(me.name); saveStore(); log('website auto-pause', me.name); }
+      return false;
+    }
+    return u.all <= LIMITS.all && (!LIMITS[kind] || u[kind] <= LIMITS[kind]);
+  }
+  const remember = (me, rows) => { let set = shown.get(me.token); if (!set) { set = new Set(); shown.set(me.token, set); } for (const r of rows) set.add(r.id); if (set.size > 1500) for (const id of [...set].slice(0, set.size - 1500)) set.delete(id); };
+  const SORTS = new Set(['score', 's7', 's0', 'atp', 'getin', 'day']), SDAYS = new Set(['s0', 's3', 's7', 's14', 's30']);
+  const numq = v => { const n = Number(v); return isFinite(n) && n > 0 ? Math.min(n, 1e6) : 0; };
+
   async function handle(req, res) {
     const url = new URL(req.url, 'http://x'), p = url.pathname;
     if (req.method === 'GET' && ASSETS[p]) { const a = assets[ASSETS[p][0]]; return a ? send(res, 200, a, ASSETS[p][1]) : send(res, 404, 'Not found', 'text/plain'); }
+    if (p === '/robots.txt') return send(res, 200, 'User-agent: *\nDisallow: /\n', 'text/plain');
     if (!p.startsWith('/api/')) return send(res, 404, 'Not found', 'text/plain');
+    // Real browsers send these; simple scripts and scraping tools usually do not.
+    const ua = String(req.headers['user-agent'] || '');
+    if (!ua || BOT_UA.test(ua) || req.headers['x-sift'] !== '1' || (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin')) return json(res, 403, { error: 'Not allowed.' });
     const post = req.method === 'POST';
-    if (post && (req.headers['x-sift'] !== '1' || !/^application\/json/i.test(req.headers['content-type'] || ''))) return json(res, 400, { error: 'Bad request' });
+    if (post && !/^application\/json/i.test(req.headers['content-type'] || '')) return json(res, 400, { error: 'Bad request' });
     const body = post ? await readBody(req).catch(() => null) : {};
     if (body === null) return json(res, 400, { error: 'Bad request' });
 
@@ -120,7 +154,7 @@ function create({ file, getData, log = () => {} }) {
       }
       fails.delete(ip);
       // One browser per login: signing in here signs the same login out everywhere else.
-      for (const [t, s] of sessions) if (s.user === name) { sessions.delete(t); kicked.set(t, Date.now()); }
+      for (const [t, s] of sessions) if (s.user === name) { sessions.delete(t); shown.delete(t); kicked.set(t, Date.now()); }
       for (const [t, at] of kicked) if (Date.now() - at > 7 * DAY) kicked.delete(t);
       const token = crypto.randomBytes(32).toString('hex');
       sessions.set(token, { user: name, exp: Date.now() + 7 * DAY });
@@ -132,10 +166,23 @@ function create({ file, getData, log = () => {} }) {
     if (!me) return unauth(res, req);
     if (post && p === '/api/logout') { sessions.delete(me.token); return json(res, 200, { ok: 1 }, { 'Set-Cookie': cookie('', req, 0) }); }
 
+    if (!count(me, 'all')) return json(res, 429, { error: 'Too many requests. Slow down and try again later.' }, { 'Retry-After': '300' });
     if (req.method === 'GET' && p === '/api/data') {
       const gz = getData();
       const ok = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
       return send(res, 200, ok ? gz.gz : gz.raw, 'application/json; charset=utf-8', ok ? { 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' } : { Vary: 'Accept-Encoding' });
+    }
+    if (req.method === 'GET' && p === '/api/picks') {
+      if (!count(me, 'picks')) return json(res, 429, { error: 'Too many searches. Slow down and try again later.' }, { 'Retry-After': '300' });
+      const g = k => String(url.searchParams.get(k) || '');
+      const off = Math.max(0, Math.round(Number(g('offset')) || 0));
+      if (off > MAXOFFSET) return json(res, 200, { rows: [], total: 0, base: 0, counts: {}, stats: {}, capped: true });
+      const o = officeOf(me.name), r = getPicks({ site: g('site').slice(0, 30) || 'All', q: g('q').slice(0, 80), sort: SORTS.has(g('sort')) ? g('sort') : 'score', gmin: numq(g('gmin')), smin: numq(g('smin')), sdays: SDAYS.has(g('sdays')) ? g('sdays') : 's7', offset: off, hs: o.hidden.shows, ha: o.hidden.artists });
+      remember(me, r.rows); return json(res, 200, r);
+    }
+    if (req.method === 'GET' && p === '/api/saved') {
+      if (!count(me, 'saved')) return json(res, 429, { error: 'Too many requests. Slow down and try again later.' }, { 'Retry-After': '300' });
+      const rows = getByIds(Object.keys(officeOf(me.name).saved).slice(0, 100)); remember(me, rows); return json(res, 200, { rows });
     }
     if (req.method === 'GET' && p === '/api/office') return json(res, 200, officeView(officeOf(me.name)));
     if (post && /^\/api\/office\/(hide|unhide|save)$/.test(p)) {
@@ -149,7 +196,15 @@ function create({ file, getData, log = () => {} }) {
       }
       saveStore(); return json(res, 200, officeView(o));
     }
+    if (req.method === 'GET' && p === '/api/logos') { const l = await getLogos().catch(() => ({})); return json(res, 200, l || {}); }
+    if (req.method === 'GET' && p === '/api/sales') {
+      const ids = String(url.searchParams.get('ids') || '').split(',').map(x => x.slice(0, 300)).filter(Boolean).slice(0, 40), mine = shown.get(me.token) || new Set();
+      const okIds = ids.filter(i => mine.has(i));
+      if (!count(me, 'sales', okIds.length || 1)) return json(res, 429, { error: 'Too many requests. Slow down and try again later.' }, { 'Retry-After': '300' });
+      return json(res, 200, getSales(okIds));
+    }
     if (post && p === '/api/password') {
+      if (me.role !== 'master') return json(res, 403, { error: 'Only the master can change passwords. Ask them to reset it for you.' });
       if (!goodPass(body.pass)) return json(res, 400, { error: 'The new password needs at least 8 characters.' });
       if (!(await check(me.name, String(body.old || '')))) return json(res, 403, { error: 'The current password is wrong.' });
       const role = store.users[me.name].role; store.users[me.name] = { ...(await makeUser(body.pass, role, store.users[me.name].office)), created: store.users[me.name].created };
@@ -159,25 +214,35 @@ function create({ file, getData, log = () => {} }) {
 
     // Everything below is for the master only.
     if (me.role !== 'master') return json(res, 403, { error: 'Only the master login can do that.' });
-    if (req.method === 'GET' && p === '/api/users') return json(res, 200, { users: listUsers(), offices: officeNames(), publicUrl });
+    if (post && p === '/api/offices') {
+      const off = ensureOffice(body.name); if (!off) return json(res, 400, { error: 'An office name can use letters, numbers, spaces and . & \' _ - up to 40 characters.' });
+      saveStore(); return json(res, 200, snap());
+    }
+    if (post && p === '/api/offices/delete') {
+      const k = okey(body.name || '');
+      if (k === okey(MAIN)) return json(res, 400, { error: 'The Main office stays.' });
+      if (Object.values(store.users).some(u => okey(u.office || MAIN) === k)) return json(res, 400, { error: 'Move the people out of that office first.' });
+      delete store.offices[k]; saveStore(); return json(res, 200, snap());
+    }
+    if (req.method === 'GET' && p === '/api/users') return json(res, 200, snap());
     if (post && p === '/api/users') {
       const name = String(body.user || '').trim().toLowerCase();
       if (!NAME_OK.test(name)) return json(res, 400, { error: 'Pick a username of 2 to 32 letters, numbers, dots, dashes or underscores.' });
       if (!goodPass(body.pass)) return json(res, 400, { error: 'The password needs at least 8 characters.' });
       if (store.users[name]) return json(res, 409, { error: 'That username is taken.' });
       const off = ensureOffice(body.office || MAIN); if (!off) return json(res, 400, { error: 'An office name can use letters, numbers, spaces and . & \' _ - up to 40 characters.' });
-      store.users[name] = await makeUser(body.pass, 'viewer', off.name); saveStore(); return json(res, 200, { users: listUsers(), offices: officeNames() });
+      store.users[name] = await makeUser(body.pass, 'viewer', off.name); saveStore(); return json(res, 200, snap());
     }
     const m = /^\/api\/users\/([a-z0-9._-]{2,32})\/(reset|disable|delete|office)$/.exec(p);
     if (post && m) {
       const [, name, act] = m, u = store.users[name];
       if (!u) return json(res, 404, { error: 'No such person.' });
       if (u.role === 'master' && act !== 'office') return json(res, 400, { error: 'Change the master login in Sift, under Settings.' });
-      if (act === 'office') { const off = ensureOffice(body.office); if (!off) return json(res, 400, { error: 'An office name can use letters, numbers, spaces and . & \' _ - up to 40 characters.' }); u.office = off.name; saveStore(); return json(res, 200, { users: listUsers(), offices: officeNames() }); }
+      if (act === 'office') { const off = ensureOffice(body.office); if (!off) return json(res, 400, { error: 'An office name can use letters, numbers, spaces and . & \' _ - up to 40 characters.' }); u.office = off.name; saveStore(); return json(res, 200, snap()); }
       if (act === 'delete') { delete store.users[name]; dropSessions(name); }
-      else if (act === 'disable') { u.disabled = !!body.disabled; if (u.disabled) dropSessions(name); }
+      else if (act === 'disable') { u.disabled = !!body.disabled; if (u.disabled) dropSessions(name); else { delete u.flag; usage.delete(name); } }
       else { if (!goodPass(body.pass)) return json(res, 400, { error: 'The password needs at least 8 characters.' }); store.users[name] = { ...(await makeUser(body.pass, 'viewer', u.office)), created: u.created }; dropSessions(name); }
-      saveStore(); return json(res, 200, { users: listUsers(), offices: officeNames() });
+      saveStore(); return json(res, 200, snap());
     }
     return json(res, 404, { error: 'Not found' });
   }
@@ -195,7 +260,7 @@ function create({ file, getData, log = () => {} }) {
   async function start(mode, port) {
     await stop();
     if (mode !== 'local' && mode !== 'lan') return;
-    for (const f of ['index.html', 'app.js', 'style.css']) { try { assets[f] = fs.readFileSync(path.join(__dirname, 'web', f)); } catch { assets[f] = null; } }
+    for (const [f, rel] of Object.entries(FILES)) { try { assets[f] = fs.readFileSync(path.join(__dirname, rel)); } catch { assets[f] = null; } }
     port = Math.min(65535, Math.max(1024, Math.round(Number(port)) || 8787));
     const s = http.createServer((req, res) => { handle(req, res).catch(e => { log('website error', e && e.message); try { json(res, 500, { error: 'Something went wrong.' }); } catch { /* closed */ } }); });
     s.requestTimeout = 20000; s.headersTimeout = 10000; s.keepAliveTimeout = 5000;

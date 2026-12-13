@@ -1,7 +1,6 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, session, shell, dialog, Notification, Tray, Menu, nativeImage, safeStorage, net, clipboard } = require('electron');
-const { spawn, execFile } = require('child_process');
-const { Readable } = require('stream');
+const { app, BrowserWindow, ipcMain, session, shell, dialog, Notification, Tray, Menu, nativeImage, safeStorage, clipboard } = require('electron');
+const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const L = require('./lib.js');
@@ -974,71 +973,40 @@ const logosReady = (async () => {
 
 
 
-/* ---------- public link (Cloudflare quick tunnel) ---------- */
-// Gives the website an address on the internet. Cloudflare's own free helper program makes a link like https://something.trycloudflare.com that forwards
-// to the website on this PC. No account is needed. The link changes whenever the helper restarts, so it is shown here and on the website's People page.
-// Sift downloads the helper from Cloudflare's official GitHub release once and only runs it if Windows says it is signed by Cloudflare.
-const tun = { state: 'off', url: '', note: '', proc: null, want: false, tries: 0, timer: null, dl: false };
-const toolsDir = () => path.join(app.getPath('userData'), 'tools');
-const tunnelExe = () => process.env.SIFT_TUNNEL_BIN || path.join(toolsDir(), 'cloudflared.exe');
-const TUNNEL_URL = 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe';
-function signedByCloudflare(file) {
-  if (process.env.SIFT_TUNNEL_BIN) return Promise.resolve(true); // automated tests use a stand-in program
-  if (process.platform !== 'win32') return Promise.resolve(false);
-  return new Promise(res => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$s = Get-AuthenticodeSignature -LiteralPath '${file.replace(/'/g, "''")}'; $s.Status; $s.SignerCertificate.Subject`], { windowsHide: true, timeout: 30000 },
-    (e, out) => { const l = String(out || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean); res(!e && l[0] === 'Valid' && /Cloudflare/i.test(l[1] || '')); }));
-}
-async function ensureTunnelExe() {
-  const exe = tunnelExe();
-  if (fs.existsSync(exe) && await signedByCloudflare(exe)) return exe;
-  if (process.env.SIFT_TUNNEL_BIN) throw new Error('The tunnel helper is missing.');
-  if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('The public link needs 64-bit Windows.');
-  fs.mkdirSync(toolsDir(), { recursive: true });
-  const part = exe + '.part'; tun.dl = true;
-  try {
-    const r = await net.fetch(TUNNEL_URL);
-    if (!r.ok || !r.body) throw new Error('Cloudflare download failed (' + r.status + ').');
-    const total = +r.headers.get('content-length') || 0; let got = 0;
-    const out = fs.createWriteStream(part);
-    await new Promise((resolve, reject) => {
-      const src = Readable.fromWeb(r.body);
-      src.on('data', c => { got += c.length; if (total) { tun.note = 'Downloading the tunnel helper… ' + Math.round(got / total * 100) + '%'; pushRt(); } });
-      src.on('error', reject); out.on('error', reject); out.on('finish', resolve); src.pipe(out);
-    });
-    if (!(await signedByCloudflare(part))) { fs.rmSync(part, { force: true }); throw new Error('The download was not signed by Cloudflare, so Sift deleted it.'); }
-    fs.renameSync(part, exe);
-  } catch (e) { try { fs.rmSync(part, { force: true }); } catch { /* ignore */ } throw e; }
-  finally { tun.dl = false; }
-  return exe;
-}
+/* ---------- public link (localhost.run over Windows' own ssh) ---------- */
+// Gives the website an address on the internet by opening an ssh connection to the free localhost.run service, which hands back a link like https://abc123.lhr.life.
+// Nothing is downloaded or installed (Windows ships with ssh), no account is needed, and Cloudflare is not involved. The link changes whenever the connection restarts.
+const tun = { state: 'off', url: '', note: '', proc: null, want: false, tries: 0, timer: null };
 function tunnelStop(keepWant) {
   if (!keepWant) tun.want = false;
   clearTimeout(tun.timer); tun.timer = null;
   const p = tun.proc; tun.proc = null;
-  if (p) { try { p.removeAllListeners('exit'); p.kill(); } catch { /* gone */ } }
+  if (p) { try { p.removeAllListeners('exit'); p.removeAllListeners('error'); p.kill(); } catch { /* gone */ } }
   tun.url = ''; if (site) site.setPublicUrl(''); if (!keepWant) { tun.state = 'off'; tun.note = ''; }
   pushRt();
 }
 async function tunnelStart() {
-  tunnelStop(true); tun.want = true; tun.state = 'starting'; tun.note = 'Starting…'; pushRt();
+  tunnelStop(true); tun.want = true; tun.state = 'starting'; tun.note = 'Connecting…'; pushRt();
   const st = site && site.status();
   if (!st || !st.running) { tun.state = 'error'; tun.note = 'Turn the website on first.'; tun.want = false; return pushRt(); }
   if (!st.master) { tun.state = 'error'; tun.note = 'Set the master login first, so only people you add can get in.'; tun.want = false; return pushRt(); }
-  let exe;
-  try { exe = await ensureTunnelExe(); } catch (e) { tun.state = 'error'; tun.note = e.message; tun.want = false; log('tunnel', e.message); return pushRt(); }
-  if (!tun.want) return;
   const retry = () => { if (!tun.want) return; tunnelStop(true); tun.state = 'starting'; tun.note = 'Reconnecting…'; tun.tries++; tun.timer = setTimeout(tunnelStart, Math.min(60000, 5000 * 2 ** Math.min(tun.tries, 4))); pushRt(); };
-  let p;
-  try { p = spawn(exe, ['tunnel', '--url', 'http://127.0.0.1:' + st.port, '--no-autoupdate'], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { tun.state = 'error'; tun.note = e.message; return pushRt(); }
+  const args = ['-T', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'UserKnownHostsFile=' + path.join(app.getPath('userData'), 'known_hosts'), '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3', '-o', 'ExitOnForwardFailure=yes', '-o', 'BatchMode=yes', '-R', '80:127.0.0.1:' + st.port, 'nokey@localhost.run'];
+  let p, buf = '';
+  try { p = spawn(process.env.SIFT_TUNNEL_BIN || 'ssh', args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { tun.state = 'error'; tun.note = e.message; tun.want = false; return pushRt(); }
   tun.proc = p;
   const onData = d => {
-    const m = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i.exec(String(d));
-    if (m && !tun.url) { tun.url = m[0]; tun.state = 'on'; tun.note = ''; tun.tries = 0; clearTimeout(tun.timer); site.setPublicUrl(tun.url); log('public link up'); pushRt(); }
+    buf = (buf + String(d)).slice(-4000);
+    if (tun.url) return;
+    // The line that carries the address says "tunneled", so the links in the welcome text are not mistaken for it.
+    const line = buf.split(/\r?\n/).find(l => /tunneled/i.test(l) && /https:\/\/[a-z0-9-]+\.[a-z0-9.-]+/i.test(l));
+    const m = line && /https:\/\/[a-z0-9-]+\.[a-z0-9.-]+/i.exec(line);
+    if (m) { tun.url = m[0]; tun.state = 'on'; tun.note = ''; tun.tries = 0; clearTimeout(tun.timer); site.setPublicUrl(tun.url); log('public link up'); pushRt(); }
   };
   p.stdout.on('data', onData); p.stderr.on('data', onData);
-  p.on('error', e => { log('tunnel error', e.message); retry(); });
+  p.on('error', e => { log('tunnel error', e.message); if (e.code === 'ENOENT') { tun.state = 'error'; tun.note = 'Windows needs its OpenSSH Client for this. Turn it on under Settings → Apps → Optional features, then try again.'; tun.want = false; tunnelStop(true); pushRt(); } else retry(); });
   p.on('exit', code => { log('tunnel exited', code); retry(); });
-  tun.timer = setTimeout(() => { if (!tun.url) { log('tunnel gave no link'); retry(); } }, 60000);
+  tun.timer = setTimeout(() => { if (!tun.url) { log('tunnel gave no link'); retry(); } }, 45000);
 }
 
 /* ---------- the website ---------- */
@@ -1051,16 +1019,56 @@ function saleStamp(s) {
   const now = new Date();
   return new Date(now.getFullYear(), MON.indexOf(m[1].toLowerCase()) / 3, +m[2], (+m[3] % 12) + (/pm/i.test(m[5]) ? 12 : 0), +m[4]).getTime();
 }
+// The pay-up-to numbers on a card come from the Vivid areas and the sales Sift has read, worked out the same way the app does it.
+function payRows(e) {
+  const d = S.details[e.id];
+  if (!d || !d.vivid) return [];
+  const iq = new Map();
+  for (const z of (d.zones && d.zones.data && d.zones.data.zones) || []) for (const s of z.sections || []) {
+    const k = L.secKey(s.name), old = iq.get(k);
+    if (old) { old.atp = (old.atp * old.qty + s.atp * s.qty) / (old.qty + s.qty); old.qty += s.qty; } else iq.set(k, { qty: s.qty, atp: s.atp });
+  }
+  const tm = L.summarizeSales(SALES[e.id] || d.sales || []), out = [];
+  for (const z of d.vivid.zones) {
+    let qty = 0, money = 0; const prices = [];
+    for (const s of z.sections) { const k = L.secKey(s.name); if (iq.has(k)) { qty += iq.get(k).qty; money += iq.get(k).qty * iq.get(k).atp; } if (tm.has(k)) prices.push(tm.get(k).median); }
+    const soldAvg = qty >= 3 ? money / qty : prices.length ? L.median(prices) : null;
+    const pay = L.payUpTo(z.typical, soldAvg, S.settings);
+    if (pay && soldAvg != null) out.push({ n: z.name, max: pay.max });
+  }
+  return out.slice(0, 2);
+}
+const WEB_KEEP = ['id', 'name', 'venue', 'city', 'state', 'day', 'cap', 'listed', 'getin', 's0', 's3', 's7', 's14', 's30', 'total', 'atp', 'vsId', 'vsHow', 'score', 'why', 'warn', 'site', 'siteHow', 'url', 'urlFallback', 'radar', 'isNew'];
+const webEvent = e => {
+  const o = {}; for (const k of WEB_KEEP) if (e[k] !== undefined) o[k] = e[k];
+  const d = S.details[e.id] || {};
+  o.pay = payRows(e); o.vl = d.vivid && d.vivid.listings != null ? d.vivid.listings : null; if (d.seatgeek) o.sg = d.seatgeek;
+  return o;
+};
+// The website never gets the whole list: it asks for one page of 40 shows at a time, already filtered here.
+function webPicks(o) {
+  const SS = { ...S, hiddenShows: o.hs, hiddenArtists: o.ha };
+  const base = L.pickList(SS, { site: 'All', q: o.q, gmin: o.gmin, smin: o.smin, sdays: o.sdays }), counts = {};
+  for (const e of base) { const k = L.catOf(e); counts[k] = (counts[k] || 0) + 1; }
+  const list = o.site === 'All' ? base : base.filter(e => L.catOf(e) === o.site);
+  const k = o.sort, sorted = list.slice();
+  if (k === 'getin') sorted.sort((a, b) => (a.getin ?? 1e9) - (b.getin ?? 1e9)); else sorted.sort(k === 'day' ? (a, b) => a.day.localeCompare(b.day) : (a, b) => (b[k] ?? -1) - (a[k] ?? -1));
+  return { rows: sorted.slice(o.offset, o.offset + 40).map(webEvent), total: sorted.length, base: base.length, counts, stats: L.pickStats(SS), minDays: S.settings.minDays, min7: S.settings.min7 };
+}
+function webByIds(ids) { const want = new Set(ids); return S.events.filter(e => want.has(e.id)).slice(0, 100).map(webEvent); }
 function webData() {
   if (webMemo.v && Date.now() - webMemo.t < 15000) return webMemo.v;
-  const ok = u => (/^https:\/\//.test(u || '') && !/ticketmaster\.com\/event\/Z/i.test(u)) ? u : '';
-  const list = picks().map(e => { const d = S.details[e.id] || {}; return { id: e.id, ak: L.artistKey(e.name), n: e.name, v: e.venue, c: e.city, st: e.state, d: e.day, sc: e.score, cat: L.catOf(e), how: e.siteHow, li: e.listed, atp: e.atp, gi: e.getin, s7: e.s7, cap: e.cap,
-    why: (e.why || []).slice(0, 3), warn: (e.warn || []).slice(0, 2), u: ok(e.url), sold: d.salesTotal != null ? d.salesTotal : null }; });
   const d0 = new Date(); d0.setHours(0, 0, 0, 0);
   const onsale = ((S.onsale && S.onsale.rows) || []).map(u => ({ u, t: saleStamp(u.sale) })).filter(x => x.t >= d0.getTime() && x.t < d0.getTime() + 864e5 && !L.isParking(x.u.name) && !S.hiddenArtists[L.artistKey(x.u.name)])
-    .map(({ u, t }) => ({ id: 'up|' + u.day + '|' + L.norm(u.venue) + '|' + L.artistKey(u.name), ak: L.artistKey(u.name), n: u.name, v: u.venue, c: u.city, d: u.day, cap: u.cap, sc: u.score, why: (u.why || []).slice(0, 3), kind: u.kind, big: !!u.big, t, u: ok(u.url) }));
-  const v = site.pack({ updated: S.lastScan || 0, onsaleAt: (S.onsale && S.onsale.at) || 0, picks: list, onsale });
+    .map(({ u, t }) => ({ id: 'up|' + u.day + '|' + L.norm(u.venue) + '|' + L.artistKey(u.name), ak: L.artistKey(u.name), name: u.name, venue: u.venue, city: u.city, day: u.day, cap: u.cap, score: u.score, why: (u.why || []).slice(0, 3), kind: u.kind, big: !!u.big, site: u.site, market: u.market, sale: u.sale, maxPrice: u.maxPrice, t, url: u.url }));
+  const v = site.pack({ updated: S.lastScan || 0, onsaleAt: (S.onsale && S.onsale.at) || 0, onsale });
   webMemo = { t: Date.now(), v }; return v;
+}
+// Individual sales for the cards a visitor is looking at, a few at a time.
+function webSales(ids) {
+  const out = {};
+  for (const id of ids.slice(0, 40)) { const d = S.details[id] || {}; if (SALES[id] || d.salesNote) out[id] = { sales: (SALES[id] || []).slice(0, 40), total: d.salesTotal || 0, note: d.salesNote || '' }; }
+  return out;
 }
 async function webApply() {
   if (!site) return;
@@ -1195,7 +1203,9 @@ app.on('window-all-closed', () => { if (quitting || S.settings.everyHours <= 0) 
 
 app.whenReady().then(async () => {
   loadState(); loadSales();
-  site = WEB.create({ file: path.join(app.getPath('userData'), 'web.json'), getData: webData, log });
+  const seal = s => testPlain() ? 'p:' + Buffer.from(s).toString('base64') : safeStorage.isEncryptionAvailable() ? 'e:' + safeStorage.encryptString(s).toString('base64') : null;
+  const unseal = b => { try { return b.startsWith('p:') ? Buffer.from(b.slice(2), 'base64').toString() : safeStorage.decryptString(Buffer.from(b.slice(2), 'base64')); } catch { return null; } };
+  site = WEB.create({ file: path.join(app.getPath('userData'), 'web.json'), getData: webData, getPicks: webPicks, getByIds: webByIds, getSales: webSales, getLogos: () => logosReady, log, seal, unseal });
   webApply();
   for (const k of Object.keys(PART)) ses(k);
   if (process.env.SIFT_TEST_COOKIES) {
