@@ -90,7 +90,24 @@ function push() {
   }, 250);
 }
 const runtimeSnap = () => ({ active: rt.active, text: rt.text, pct: rt.pct, sources: rt.sources, accounts: rt.accounts, error: rt.error, busy: rt.busy, saved: savedNames(), version: VERSION, update: rt.update || '', updateNote: rt.updateNote || '' });
-const snapshot = () => { const { known, venueSites, urlChecks, aiVivid, ...rest } = S; return { ...rest, runtime: runtimeSnap() }; };
+// Individual sales live in their own file and are sent to the window only for the cards it is showing right now.
+const salesFile = () => path.join(app.getPath('userData'), 'sales.json');
+let SALES = {}, salesTimer = null, salesDirty = false, want = new Set();
+function loadSales() {
+  try { SALES = JSON.parse(fs.readFileSync(salesFile(), 'utf8')) || {}; } catch { SALES = {}; }
+  for (const [id, d] of Object.entries(S.details || {})) if (d && d.sales) { if (!SALES[id]) SALES[id] = d.sales; delete d.sales; salesDirty = true; }
+}
+function saveSalesNow() {
+  clearTimeout(salesTimer); salesTimer = null; if (!salesDirty) return;
+  try { const f = salesFile(), t = f + '.tmp'; fs.writeFileSync(t, JSON.stringify(SALES)); fs.renameSync(t, f); salesDirty = false; } catch (e) { log('sales save failed', e.message); }
+}
+const saveSales = () => { salesDirty = true; if (!salesTimer) salesTimer = setTimeout(saveSalesNow, 60000); };
+const snapshot = () => {
+  const { known, venueSites, urlChecks, aiVivid, details, ...rest } = S;
+  const dv = Object.assign({}, details);
+  for (const id of want) if (SALES[id]) dv[id] = { ...(dv[id] || {}), sales: SALES[id] };
+  return { ...rest, details: dv, runtime: runtimeSnap() };
+};
 function prog(text, pct) { rt.text = text; if (pct != null) rt.pct = pct; pushRt(); }
 function source(name, state, note) { rt.sources[name] = { state, note }; if (state === 'bad') log('source problem', name, note); pushRt(); }
 function account(which, state) { rt.accounts[which] = state; pushRt(); }
@@ -285,7 +302,8 @@ function scoreEvents(raw) {
   }
   S.events = out;
   const keep = new Set(out.map(e => e.id));
-  for (const id of Object.keys(S.details)) if (!keep.has(id)) delete S.details[id];
+  for (const id of Object.keys(S.details)) if (!keep.has(id) && !String(id).startsWith('tm|')) delete S.details[id];
+  for (const id of Object.keys(SALES)) if (!keep.has(id) && !String(id).startsWith('tm|')) { delete SALES[id]; salesDirty = true; }
   retag();
 }
 function retag() {
@@ -440,6 +458,69 @@ async function tmParallel(w, events, salePages, size, onPart) {
   return fatal;
 }
 
+/* ---------- individual sales for every upcoming show (DataIQ and TicketMetric-only) ---------- */
+const SALES_WINS = 5, SALES_BATCH = 6;
+function salesTargets() {
+  const from = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+  const real = S.events.filter(e => !L.isParking(e.name) && e.day >= from);
+  const only = (S.tmOnly || []).filter(e => e.day >= from).map(e => ({ id: e.id, name: e.name, venue: e.venue, city: e.city, day: e.day, score: -1, tmOnly: true }));
+  const at = id => (S.details[id] || {}).salesAt || 0;
+  // never-read shows first (best scores first), then the ones read longest ago; anything read in the last 30 minutes is skipped
+  return [...real, ...only].filter(e => Date.now() - at(e.id) > 30 * 60e3).sort((a, b) => at(a.id) - at(b.id) || (b.score ?? -1) - (a.score ?? -1));
+}
+// Writes the TicketMetric calls the page makes (method, host, path, parameter names only) to the log, so the fast route can be found.
+function recordNet(win) {
+  try {
+    const dbg = win.webContents.debugger; if (!dbg.isAttached()) dbg.attach('1.3');
+    const seen = new Set();
+    dbg.on('message', (ev, method, p) => {
+      if (method !== 'Network.requestWillBeSent' || !p || !p.request || !/Fetch|XHR/.test(p.type || '')) return;
+      try { const u = new URL(p.request.url); const k = p.request.method + ' ' + u.host + u.pathname + (u.search ? ' ?' + [...u.searchParams.keys()].join(',') : ''); if (!seen.has(k) && seen.size < 60) { seen.add(k); log('tm net', k); } } catch { /* ignore */ }
+    });
+    dbg.sendCommand('Network.enable').catch(() => {});
+  } catch { /* fine */ }
+}
+let relogP = null;
+const relogin = () => relogP || (relogP = autoSignIn('tm').finally(() => { relogP = null; }));
+async function collectSales(list) {
+  if (!list.length || run.stop) return;
+  if (rt.accounts.tm === 'out' && !(await relogin())) { source('TicketMetric sales', 'bad', 'Sign in needed'); return; }
+  const det = id => (S.details[id] = S.details[id] || {});
+  const total = list.length; let done = 0, rows = 0, fails = 0, fatal = '';
+  const queue = []; for (let i = 0; i < list.length; i += SALES_BATCH) queue.push({ part: list.slice(i, i + SALES_BATCH), tries: 0, pages: i < 1500 ? 5 : 2 });
+  const wins = [];
+  for (let i = 0; i < Math.min(SALES_WINS, queue.length) && !run.stop; i++) { try { const x = await hidden('tm'); run.wins.push(x); wins.push(x); if (i === 0) recordNet(x); } catch { break; } }
+  if (!wins.length) return;
+  source('TicketMetric sales', 'ok', `0 of ${total.toLocaleString('en-US')} shows`);
+  await Promise.all(wins.map(async win => {
+    while (queue.length && !run.stop && !fatal) {
+      const job = queue.shift();
+      let r; try { r = await tmRun(win, TM_SALES, { kind: 'sales', salePages: job.pages, events: job.part.map(e => ({ key: e.id, name: e.name, venue: e.venue, city: e.city, day: e.day })) }); } catch (e) { r = { error: e.message }; }
+      if (r.error) {
+        if (r.error === 'signin') { account('tm', 'out'); if (job.tries++ < 3 && await relogin()) { queue.unshift(job); continue; } fatal = 'signin'; return; }
+        if (job.tries++ < 2) queue.push(job);
+        if (++fails >= 8) { fatal = r.error; return; }
+        continue;
+      }
+      fails = 0;
+      for (const e of job.part) {
+        const d = det(e.id); d.salesAt = Date.now();
+        const got = r.results[e.id];
+        if (!got) continue;
+        SALES[e.id] = (got.sales || []).slice(0, 40); d.salesTotal = got.totalRows; d.salesNote = got.note || ''; d.seatgeek = got.seatgeek; rows += (got.sales || []).length;
+        const real = !e.tmOnly && S.events.find(x => x.id === e.id);
+        if (real && got.url && got.market && okLink(real, got)) { real.site = L.siteName(got.market); real.siteHow = 'confirmed'; real.url = got.url; real.urlFallback = false; mergeKnown([{ name: real.name, venue: real.venue, city: real.city, day: real.day, site: real.site, url: got.url }]); }
+      }
+      done += job.part.length;
+      source('TicketMetric sales', 'ok', `${done.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} shows, ${rows.toLocaleString('en-US')} sales`);
+      saveSales(); save(); pushBg();
+    }
+  }));
+  if (fatal) source('TicketMetric sales', 'bad', fatal === 'signin' ? 'Sign in needed' : fatal);
+  else if (!run.stop) source('TicketMetric sales', 'ok', `${done.toLocaleString('en-US')} shows done, ${rows.toLocaleString('en-US')} sales`);
+  saveSales(); save(); push();
+}
+
 async function deepCheck(list, w, opts = {}) {
   const det = id => (S.details[id] = S.details[id] || {});
   const dq = ses('dataiq');
@@ -472,21 +553,7 @@ async function deepCheck(list, w, opts = {}) {
     save(); push();
   })().catch(e => { log('vivid', e); source('Vivid', 'bad', e.message); });
 
-  const salesTask = (async () => {
-    const sc = opts.salesCount ?? S.settings.salesCount; const salesList = sc > 0 ? list.slice(0, sc) : list;
-    if (!salesList.length || !w || run.stop || rt.accounts.tm === 'out') return;
-    let n = 0;
-    const fatal = await tmParallel(w, salesList, 5, 3, (part, r) => {
-      for (const e of part) {
-        const got = r.results[e.id]; if (!got) continue;
-        const d = det(e.id); d.sales = got.sales; d.salesTotal = got.totalRows; d.salesNote = got.note || ''; d.seatgeek = got.seatgeek; n += got.sales.length;
-        if (got.url && got.market && okLink(e, got)) { e.site = L.siteName(got.market); e.siteHow = 'confirmed'; e.url = got.url; e.urlFallback = false; mergeKnown([{ name: e.name, venue: e.venue, city: e.city, day: e.day, site: e.site, url: got.url }]); }
-      }
-      source('TicketMetric sales', 'ok', `${n} individual sales`); push();
-    });
-    if (fatal) { if (fatal === 'signin') account('tm', 'out'); source('TicketMetric sales', 'bad', fatal === 'signin' ? 'Sign in needed' : fatal); }
-    save(); push();
-  })().catch(e => { log('sales', e); source('TicketMetric sales', 'bad', e.message); });
+  const salesTask = opts.noSales ? Promise.resolve() : collectSales(opts.salesList || list).catch(e => { log('sales', e); source('TicketMetric sales', 'bad', e.message); });
 
   await Promise.all([vividTask, salesTask, pullTask]);
   save();
@@ -543,8 +610,10 @@ async function scan(auto) {
     retag();
     save(); push();
 
-    if (!run.stop) { try { await deepCheck(S.settings.deepCount > 0 ? picks().slice(0, S.settings.deepCount) : picks(), w); } catch (e) { log('deepCheck', e); source('Close look', 'bad', e.message); } }
+    const salesRun = collectSales(salesTargets()).catch(e => { log('sales', e); source('TicketMetric sales', 'bad', e.message); });
+    if (!run.stop) { try { await deepCheck(S.settings.deepCount > 0 ? picks().slice(0, S.settings.deepCount) : picks(), w, { noSales: true }); } catch (e) { log('deepCheck', e); source('Close look', 'bad', e.message); } }
     if (!run.stop) { try { await findLinks(w, S.settings.linkCount || 1e9); } catch (e) { log('findLinks', e); source('Ticket pages', 'bad', e.message); } }
+    await salesRun;
     prog(run.stop ? 'Stopped.' : 'Done.', 100);
     if (!run.stop && (auto || !win || !win.isFocused()) && S.settings.notify && Notification.isSupported()) {
       const fresh = picks().filter(e => !had.has(e.id) && e.score >= 75).length;
@@ -755,7 +824,7 @@ async function checkOne(id) {
   if (!e || rt.active) return;
   rt.active = true; run.stop = false; rt.busy = { [id]: 'check' }; rt.error = ''; push();
   let w = null;
-  try { w = await hidden('tm'); run.tmWin = w; await deepCheck([e], w, { salesCount: 1, pull: 0 }); prog('Checked ' + e.name + '.', 100); }
+  try { w = await hidden('tm'); run.tmWin = w; await deepCheck([e], w, { salesList: [e], pull: 0 }); prog('Checked ' + e.name + '.', 100); }
   catch (x) { rt.error = x.message; }
   finally { if (w && !w.isDestroyed()) w.destroy(); closeWins(); rt.active = false; rt.busy = {}; save(); push(); }
 }
@@ -855,6 +924,7 @@ const actions = {
   },
   forgetLogin: which => { try { const c = readCreds(); delete c[which]; writeCreds(c); } catch { /* nothing saved */ } push(); },
   refreshOnsale: () => { readSos(true); },
+  want: ids => { want = new Set((Array.isArray(ids) ? ids : []).filter(x => typeof x === 'string').slice(0, 300)); push(); },
   signout: async which => {
     if (which !== 'dataiq' && which !== 'tm' && which !== 'sos') return;
     await ses(which).clearStorageData(); account(which, 'out');
@@ -909,14 +979,14 @@ async function checkUpdate() {
     if (v) { rt.update = v; log('update ready', v); push(); if (!rt.active) setTimeout(restartForUpdate, 1500); }
   } catch (e) { log('update check failed', e.message); }
 }
-function restartForUpdate() { if (rt.active) return; quitting = true; saveNow(); app.relaunch(); app.exit(0); }
+function restartForUpdate() { if (rt.active) return; quitting = true; saveNow(); saveSalesNow(); app.relaunch(); app.exit(0); }
 
 app.on('second-instance', showWindow);
-app.on('before-quit', () => { quitting = true; saveNow(); });
+app.on('before-quit', () => { quitting = true; saveNow(); saveSalesNow(); });
 app.on('window-all-closed', () => { if (quitting || S.settings.everyHours <= 0) app.quit(); });
 
 app.whenReady().then(async () => {
-  loadState();
+  loadState(); loadSales();
   for (const k of Object.keys(PART)) ses(k);
   if (process.env.SIFT_TEST_COOKIES) {
     for (const [which, name] of [['dataiq', 'sess'], ['tm', 'tm'], ['sos', 'sos']]) {

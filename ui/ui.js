@@ -254,7 +254,7 @@ function settingsHtml() {
     <h3>What counts as a pick</h3>
     ${num_('min7', 'At least this many sold in 7 days')}${num_('minDays', 'Show is at least this many days away')}${num_('bigName', 'Call an act a big name after this many resales', 'Only used for the Big name tag')}
     <h3>How much each scan checks closely</h3>
-    ${num_('deepCount', 'Shows checked on Vivid', '0 = every show')}${num_('salesCount', 'Shows with individual sales from TicketMetric', '0 = every show')}${num_('linkCount', 'Shows to find ticket pages for', '0 = every show. Looks up the AXS, Dice and other buy links')}${num_('autoPull', 'Fresh DataIQ section pulls', 'About a minute each and uses your DataIQ allowance. 0 = every show')}
+    ${num_('deepCount', 'Shows checked on Vivid', '0 = every show')}${num_('linkCount', 'Shows to find ticket pages for', '0 = every show. Looks up the AXS, Dice and other buy links')}${num_('autoPull', 'Fresh DataIQ section pulls', 'About a minute each and uses your DataIQ allowance. 0 = every show')}
     <h3>Which ticket sites to identify</h3>
     <div class="field"><span>${Object.keys(s.lists).map(m => `<label class="chk" style="display:inline-flex;margin-right:14px"><input type="checkbox" data-list="${esc(m)}" ${s.lists[m] ? 'checked' : ''}> ${esc(m)}</label>`).join('')}</span></div>
     <h3>About</h3>
@@ -426,3 +426,11 @@ window.sift.state().then(s => { S = s; ver++; render(); });
 window.sift.call('logos').then(m => { if (m) { LOGOS = m; ver++; render(); } }).catch(() => {});
 setInterval(() => { if (S && !S.runtime.active) softRender(); }, 60e3);
 $('#list').addEventListener('scroll', () => { lastScroll = Date.now(); }, { passive: true });
+
+// Tell the app which cards are on screen so it sends their individual sales (everything else stays out of the window).
+let lastWant = '', wantTimer = null;
+function reportWant() {
+  const ids = [...document.querySelectorAll('#list [data-id]')].map(x => x.dataset.id).slice(0, 200), k = ids.join('|');
+  if (k !== lastWant) { lastWant = k; call('want', ids); }
+}
+try { const lst = document.querySelector('#list'); if (lst) new MutationObserver(() => { clearTimeout(wantTimer); wantTimer = setTimeout(reportWant, 120); }).observe(lst, { childList: true, subtree: true }); } catch (e) { /* ignore */ }
