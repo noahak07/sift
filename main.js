@@ -1051,14 +1051,15 @@ const webEvent = e => {
   return o;
 };
 // The website never gets the whole list: it asks for one page of 40 shows at a time, already filtered here.
+const hiddenMark = (e, hs, ha) => hs[e.id] ? { hidden: 'show' } : ha[L.artistKey(e.name)] ? { hidden: 'artist', hkey: L.artistKey(e.name) } : {};
 function webPicks(o) {
   const SS = { ...S, settings: { ...S.settings, naOnly: o.country ? o.country !== 'all' : S.settings.naOnly !== false }, hiddenShows: o.hs, hiddenArtists: o.ha };
-  const base = L.pickList(SS, { site: 'All', q: o.q, gmin: o.gmin, smin: o.smin, sdays: o.sdays }), counts = {};
+  const base = L.pickList(SS, { site: 'All', q: o.q, gmin: o.gmin, smin: o.smin, sdays: o.sdays, showHidden: o.showHidden }), counts = {};
   for (const e of base) { const k = L.catOf(e); counts[k] = (counts[k] || 0) + 1; }
   const list = o.site === 'All' ? base : base.filter(e => L.catOf(e) === o.site);
   const k = o.sort, sorted = list.slice();
   if (k === 'getin') sorted.sort((a, b) => (a.getin ?? 1e9) - (b.getin ?? 1e9)); else sorted.sort(k === 'day' ? (a, b) => a.day.localeCompare(b.day) : (a, b) => (b[k] ?? -1) - (a[k] ?? -1));
-  return { rows: sorted.slice(o.offset, o.offset + 40).map(webEvent), total: sorted.length, base: base.length, counts, stats: L.pickStats(SS), minDays: S.settings.minDays, min7: S.settings.min7 };
+  return { rows: sorted.slice(o.offset, o.offset + 40).map(e => o.showHidden ? { ...webEvent(e), ...hiddenMark(e, o.hs, o.ha) } : webEvent(e)), total: sorted.length, base: base.length, counts, stats: L.pickStats(SS), minDays: S.settings.minDays, min7: S.settings.min7 };
 }
 function webByIds(ids) { const want = new Set(ids); return S.events.filter(e => want.has(e.id)).slice(0, 100).map(webEvent); }
 function webOnsale() {
@@ -1107,6 +1108,19 @@ async function hostPush(force) {
     host.state = 'ok'; host.at = Date.now(); host.last = host.at; host.sig = sig; host.shows = j.shows || 0; host.note = '';
   } catch (e) { host.state = 'error'; host.note = /fetch failed|ENOTFOUND|ECONN|timed out|ERR_/i.test(String(e.message)) ? 'Could not reach the server. It may be starting up; Sift tries again in a few minutes.' : String(e.message); host.last = Date.now() - 25 * 60e3; log('host push failed', e.message); }
   host.busy = false; pushRt();
+}
+// People on the hosted website can press "Wrong URL". The host keeps those until Sift collects them here, applies them like the button in the app, and tells the host they are done.
+async function hostFlags() {
+  const cfg = hostCfg(); if (!cfg || host.state === 'off' || host.busy) return;
+  try {
+    const net = require('electron').net, H = { Authorization: 'Bearer ' + cfg.token };
+    const r = await net.fetch(cfg.url + '/flags', { headers: H }); if (!r.ok) return;
+    const ids = ((await r.json()).flags || []).map(f => String(f.id)); if (!ids.length) return;
+    const have = new Set(S.events.map(e => String(e.id))); let n = 0;
+    for (const id of ids) if (have.has(id)) { actions.wrongUrl(id); n++; }
+    await net.fetch(cfg.url + '/flags/clear', { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
+    if (n) { host.last = 0; host.sig = ''; log('wrong links reported from the website:', n); }
+  } catch { /* the server may be asleep; try again later */ }
 }
 async function webApply() {
   if (!site) return;
@@ -1260,7 +1274,7 @@ app.whenReady().then(async () => {
   loadState(); loadSales();
   const seal = s => testPlain() ? 'p:' + Buffer.from(s).toString('base64') : safeStorage.isEncryptionAvailable() ? 'e:' + safeStorage.encryptString(s).toString('base64') : null;
   const unseal = b => { try { return b.startsWith('p:') ? Buffer.from(b.slice(2), 'base64').toString() : safeStorage.decryptString(Buffer.from(b.slice(2), 'base64')); } catch { return null; } };
-  site = WEB.create({ file: path.join(app.getPath('userData'), 'web.json'), getData: webData, getPicks: webPicks, getByIds: webByIds, getSales: webSales, getLogos: () => logosReady, log, seal, unseal });
+  site = WEB.create({ file: path.join(app.getPath('userData'), 'web.json'), getData: webData, getPicks: webPicks, getByIds: webByIds, getSales: webSales, getLogos: () => logosReady, log, seal, unseal, onFlag: async (who, id) => { actions.wrongUrl(id); } });
   webApply();
   for (const k of Object.keys(PART)) ses(k);
   if (process.env.SIFT_TEST_COOKIES) {
@@ -1275,7 +1289,7 @@ app.whenReady().then(async () => {
   checkTm();
   checkSos();
   setInterval(onsaleTick, 60e3); setTimeout(onsaleTick, 9000);
-  setInterval(() => hostPush(false).catch(() => {}), 60e3); setTimeout(() => hostPush(false).catch(() => {}), 25000);
+  setInterval(() => hostPush(false).catch(() => {}), 60e3); setInterval(() => hostFlags().catch(() => {}), 120e3); setTimeout(() => hostPush(false).catch(() => {}), 25000);
   setInterval(sosFindTick, 30e3); setTimeout(sosFindTick, 20000);
   if (!process.env.SIFT_NO_UPDATE) { setTimeout(checkUpdate, 4000); setInterval(checkUpdate, 10 * 60e3); }
   setInterval(() => {

@@ -167,7 +167,7 @@ async function ticketmetric(job) {
       const words = norm(full).split(' ').filter(Boolean), core = words.filter(w => !STOP.has(w) && w.length > 1);
       const tries = []; const add = t => { t = String(t || '').trim(); if (t && !tries.some(x => x.toLowerCase() === t.toLowerCase())) tries.push(t); };
       add(full); add((core.length ? core : words).join(' '));
-      [...core].map((w, i) => ({ w, i })).filter(x => x.w.length >= 3).sort((p, q) => q.w.length - p.w.length || p.i - q.i).slice(0, 2).forEach(x => add(x.w));
+      [...core].map((w, i) => ({ w, i })).filter(x => x.w.length >= 3).sort((p, q) => q.w.length - p.w.length || p.i - q.i).slice(0, 1).forEach(x => add(x.w));
       const findRow = () => {
         const tb = eventsTable(); if (!tb) return null;
         const { head, rows } = readTable(tb);
@@ -179,7 +179,7 @@ async function ticketmetric(job) {
       for (let t = 0; t < tries.length && !row && !stopped(); t++) {
         if (t) say(`sales for ${ev.name}: trying "${tries[t]}"`);
         type(search, ''); await sleep(500); type(search, tries[t]); enter(search);
-        row = await waitFor(findRow, t === 0 ? 9000 : 6000);
+        row = await waitFor(findRow, t === 0 ? 9000 : 3000);
       }
       if (!row) { results[ev.key] = { sales: [], note: 'not found on TicketMetric', seen: eventsTable() ? readTable(eventsTable()).rows.length + ' rows listed' : 'no table' }; continue; }
       await sleep(800);

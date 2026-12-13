@@ -25,7 +25,7 @@ let lastScroll = 0, softTimer = null;
 // Updates that arrive from the background wait until the list has stopped scrolling.
 function softRender() { if (Date.now() - lastScroll < 900) { clearTimeout(softTimer); softTimer = setTimeout(softRender, 950); return; } render(); }
 function setHtml(el, html) { if (el.__h !== html) { el.innerHTML = html; el.__h = html; } }
-const ui = { salesOpen: {}, salesF: {}, tab: 'picks', open: null, limit: 40, site: 'All', q: '', sort: 'score', gmin: 0, smin: 0, sdays: 's7', settings: false };
+const ui = { showHidden: false, salesOpen: {}, salesF: {}, tab: 'picks', open: null, limit: 40, site: 'All', q: '', sort: 'score', gmin: 0, smin: 0, sdays: 's7', settings: false };
 
 /* ---------- small helpers ---------- */
 const fmtDay = d => { const x = new Date(d + 'T12:00:00'); return isNaN(x) ? d : x.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }); };
@@ -93,16 +93,17 @@ function siteButtons(e) {
 
 function pickCard(e) {
   const d = S.details[e.id], [label, cls] = tier(e.score), busy = S.runtime.busy[e.id];
+  const hid = S.hiddenShows[e.id] ? 'show' : S.hiddenArtists[L.artistKey(e.name)] ? 'artist' : '';
   const why = [...e.why];
   if (d && d.vivid && d.vivid.listings > 0 && d.vivid.listings <= 60) why.push(`only ${d.vivid.listings} listings on Vivid`);
   const warn = [...e.warn];
   const pays = zoneRows(e).filter(r => r.pay && r.proof).slice(0, 2);
   const link = https(e.url);
   const find = L.searchUrl(e);
-  return `<article class="card" data-id="${esc(e.id)}">
+  return `<article class="card${hid ? ' ishidden' : ''}" data-id="${esc(e.id)}">
     <div class="scorebox"><div class="ring ${cls}" style="--p:${e.score}"><span>${e.score}</span></div><span class="tier">${label}</span></div>
     <div class="body">
-      <div class="title">${esc(e.name)}<span class="tag site">${L.catOf(e) === 'Other' && e.site !== 'Other' && e.site !== 'Unknown' ? 'Other <small>(' + (e.siteHow === 'confirmed' ? 'TicketMetric says ' : 'maybe ') + esc(e.site) + ')</small>' : esc(L.catOf(e)) + (e.siteHow === 'ai' ? ' (AI found)' : e.siteHow === 'sos' ? ' (Shows On Sale)' : '')}</span><span class="tag">${esc(e.radar)}</span>${e.isNew ? '<span class="tag new">NEW</span>' : ''}${S.watch[e.id] ? '<span class="tag warn">★ saved</span>' : ''}</div>
+      <div class="title">${esc(e.name)}${hid ? '<span class="tag">Hidden</span>' : ''}<span class="tag site">${L.catOf(e) === 'Other' && e.site !== 'Other' && e.site !== 'Unknown' ? 'Other <small>(' + (e.siteHow === 'confirmed' ? 'TicketMetric says ' : 'maybe ') + esc(e.site) + ')</small>' : esc(L.catOf(e)) + (e.siteHow === 'ai' ? ' (AI found)' : e.siteHow === 'sos' ? ' (Shows On Sale)' : '')}</span><span class="tag">${esc(e.radar)}</span>${e.isNew ? '<span class="tag new">NEW</span>' : ''}${S.watch[e.id] ? '<span class="tag warn">★ saved</span>' : ''}</div>
       <div class="meta">${esc(e.venue)} · ${esc(e.city)}${e.state ? ', ' + esc(e.state) : ''} · ${esc(fmtDay(e.day))} · in ${daysAway(e.day)} days${e.cap ? ' · holds ' + num(e.cap) : ''}</div>
       ${soldStrip(e)}
       <div class="stats">
@@ -120,7 +121,7 @@ function pickCard(e) {
       <div class="btns">${siteButtons(e)}</div>
       <div class="btns">
         <button data-act="watch">${S.watch[e.id] ? '★ Saved' : '☆ Save'}</button>
-        <details class="more"><summary>⋯</summary><div><button data-act="hideShow">Hide this show</button><button data-act="hideArtist">Hide this artist</button><button data-act="wrongUrl">Wrong URL</button></div></details>
+        <details class="more"><summary>⋯</summary><div>${hid ? `<button data-act="unhide" data-type="${hid}" data-key="${esc(hid === 'show' ? e.id : L.artistKey(e.name))}">Show this ${hid} again</button>` : '<button data-act="hideShow">Hide this show</button><button data-act="hideArtist">Hide this artist</button>'}<button data-act="wrongUrl">Wrong URL</button></div></details>
       </div>
     </div></article>`;
 }
@@ -289,7 +290,7 @@ function settingsHtml() {
 
 /* ---------- drawing everything ---------- */
 function visibleList() {
-  return cached('list', [ver, ui.tab, ui.site, ui.q, ui.sort, ui.gmin, ui.smin, ui.sdays], () => ui.tab === 'picks' ? L.pickList(S, { site: ui.site, q: ui.q, sort: ui.sort, gmin: ui.gmin, smin: ui.smin, sdays: ui.sdays }) : S.events.filter(e => S.watch[e.id]));
+  return cached('list', [ver, ui.tab, ui.site, ui.q, ui.sort, ui.gmin, ui.smin, ui.sdays, ui.showHidden], () => ui.tab === 'picks' ? L.pickList(S, { site: ui.site, q: ui.q, sort: ui.sort, gmin: ui.gmin, smin: ui.smin, sdays: ui.sdays, showHidden: ui.showHidden }) : S.events.filter(e => S.watch[e.id]));
 }
 
 function render() {
@@ -315,7 +316,7 @@ function render() {
   document.querySelectorAll('#tabs [data-tab]').forEach(t => t.classList.toggle('on', t.dataset.tab === ui.tab));
   $('#filters').hidden = ui.tab === 'saved';
   $('#getinbox').hidden = ui.tab !== 'picks'; $('#soldbox').hidden = ui.tab !== 'picks';
-  $('#countrybox').hidden = ui.tab !== 'picks'; $('#country').value = S.settings.naOnly === false ? 'all' : 'na';
+  $('#countrybox').hidden = ui.tab !== 'picks'; $('#hidbox').hidden = ui.tab !== 'picks'; $('#showhid').checked = ui.showHidden; $('#country').value = S.settings.naOnly === false ? 'all' : 'na';
   $('#tally').hidden = ui.tab !== 'picks';
   if (ui.tab === 'picks') { const t = cached('tally', [ver], () => L.pickStats(S)); const o = [[t.slow, `sold under ${set.min7} in 7 days`], [t.soon, `less than ${set.minDays} days away`], [t.parking, 'parking passes'], [t.abroad, 'outside the US and Canada'], [t.hidden, 'hidden by you'],].filter(x => x[0]);
     setHtml($('#tally'), `DataIQ has ${num(t.total)} shows. ${num(t.shown)} match your settings. Left out: ${o.map(x => num(x[0]) + ' ' + x[1]).join(', ') || 'none'}.`); }
@@ -323,8 +324,8 @@ function render() {
   if (!sorts.some(x => x[0] === ui.sort)) ui.sort = sorts[0][0];
   setHtml($('#sort'), sorts.map(([v, t]) => `<option value="${v}" ${ui.sort === v ? 'selected' : ''}>${t}</option>`).join(''));
   // sites
-  const base = ui.tab === 'all' ? allList() : ui.tab === 'soon' ? onsaleRows() : cached('base', [ver, ui.q, ui.gmin, ui.smin, ui.sdays], () => L.pickList(S, { site: 'All', q: ui.q, gmin: ui.gmin, smin: ui.smin, sdays: ui.sdays }));
-  const count = cached('count', [ver, ui.tab, ui.q, ui.gmin, ui.smin, ui.sdays], () => { const c = {}; for (const e of base) { const k = ui.tab === 'soon' ? e.site : L.catOf(e); c[k] = (c[k] || 0) + 1; } return c; });
+  const base = ui.tab === 'all' ? allList() : ui.tab === 'soon' ? onsaleRows() : cached('base', [ver, ui.q, ui.gmin, ui.smin, ui.sdays, ui.showHidden], () => L.pickList(S, { site: 'All', q: ui.q, gmin: ui.gmin, smin: ui.smin, sdays: ui.sdays, showHidden: ui.showHidden }));
+  const count = cached('count', [ver, ui.tab, ui.q, ui.gmin, ui.smin, ui.sdays, ui.showHidden], () => { const c = {}; for (const e of base) { const k = ui.tab === 'soon' ? e.site : L.catOf(e); c[k] = (c[k] || 0) + 1; } return c; });
   setHtml($('#sites'), ['All', ...L.SITES].filter(s => s === 'All' || count[s] || ui.site === s).map(s => `<button data-site="${s}" class="${ui.site === s ? 'on' : ''}">${s}<small>${s === 'All' ? num(base.length) : num(count[s] || 0)}</small></button>`).join(''));
   // list
   const main = $('#list'), keep = main.scrollTop;
@@ -450,6 +451,7 @@ document.addEventListener('change', e => {
 });
 let qTimer = null;
 const gin = () => { ui.gmin = Math.max(0, Number($('#gmin').value) || 0); ui.smin = Math.max(0, Number($('#smin').value) || 0); ui.sdays = $('#sdays').value; ui.limit = 40; clearTimeout(qTimer); qTimer = setTimeout(render, 200); };
+$('#showhid').addEventListener('change', e => { ui.showHidden = e.target.checked; ui.limit = 40; ver++; render(); });
 $('#country').addEventListener('change', e => { S.settings.naOnly = e.target.value === 'na'; ver++; ui.limit = 40; render(); call('setSetting', 'naOnly', S.settings.naOnly); });
 $('#gmin').addEventListener('input', gin); $('#smin').addEventListener('input', gin); $('#sdays').addEventListener('change', gin);
 $('#q').addEventListener('input', e => { ui.q = e.target.value; ui.limit = 40; clearTimeout(qTimer); qTimer = setTimeout(render, 140); });

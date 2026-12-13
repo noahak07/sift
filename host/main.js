@@ -84,10 +84,10 @@ const memo = new Map();
 const keep = (k, fn) => { if (memo.has(k)) { const v = memo.get(k); memo.delete(k); memo.set(k, v); return v; } const v = fn(); memo.set(k, v); if (memo.size > 80) memo.delete(memo.keys().next().value); return v; };
 const hidSig = (hs, ha) => crypto.createHash('md5').update(Object.keys(hs).sort().join('|') + '#' + Object.keys(ha).sort().join('|')).digest('hex');
 function getPicks(o) {
-  const na = o.country !== 'all', day = new Date().toISOString().slice(0, 10), bk = [snap.pushedAt, day, na, hidSig(o.hs, o.ha), o.q, o.gmin, o.smin, o.sdays].join('~');
+  const na = o.country !== 'all', day = new Date().toISOString().slice(0, 10), bk = [snap.pushedAt, day, na, hidSig(o.hs, o.ha), o.q, o.gmin, o.smin, o.sdays, !!o.showHidden].join('~');
   const B = keep('b~' + bk, () => {
     const SS = { events: snap.events, settings: { minDays: snap.minDays, min7: snap.min7, naOnly: na }, hiddenShows: o.hs, hiddenArtists: o.ha };
-    const base = L.pickList(SS, { site: 'All', q: o.q, gmin: o.gmin, smin: o.smin, sdays: o.sdays }), counts = {};
+    const base = L.pickList(SS, { site: 'All', q: o.q, gmin: o.gmin, smin: o.smin, sdays: o.sdays, showHidden: o.showHidden }), counts = {};
     for (const e of base) { const k = L.catOf(e); counts[k] = (counts[k] || 0) + 1; }
     const mine = L.pickStats(SS), ps = snap.stats || {};
     return { base, counts, stats: { total: ps.total || mine.total, parking: ps.parking || 0, hidden: (ps.hidden || 0) + mine.hidden, abroad: (ps.abroad || 0) + mine.abroad, soon: (ps.soon || 0) + mine.soon, slow: (ps.slow || 0) + mine.slow, shown: mine.shown } };
@@ -97,7 +97,8 @@ function getPicks(o) {
     if (k === 'getin') list.sort((a, b) => (a.getin ?? 1e9) - (b.getin ?? 1e9)); else if (k === 'day') list.sort((a, b) => a.day.localeCompare(b.day)); else if (k !== 'score') list.sort((a, b) => (b[k] ?? -1) - (a[k] ?? -1));
     return list; // 'score' is already the order pickList returns
   });
-  return { rows: sorted.slice(o.offset, o.offset + 40), total: sorted.length, base: B.base.length, counts: B.counts, stats: B.stats, minDays: snap.minDays, min7: snap.min7 };
+  const mark = e => o.hs[e.id] ? { ...e, hidden: 'show' } : o.ha[L.artistKey(e.name)] ? { ...e, hidden: 'artist', hkey: L.artistKey(e.name) } : e;
+  return { rows: sorted.slice(o.offset, o.offset + 40).map(o.showHidden ? mark : e => e), total: sorted.length, base: B.base.length, counts: B.counts, stats: B.stats, minDays: snap.minDays, min7: snap.min7 };
 }
 const getByIds = ids => ids.map(i => byId.get(i)).filter(Boolean).slice(0, 100);
 const getSales = ids => { const out = {}; for (const id of ids) if (snap.sales[id]) out[id] = snap.sales[id]; return out; };
@@ -105,18 +106,32 @@ let site;
 const VER = (() => { try { return require('../package.json').version; } catch { return ''; } })();
 const getData = () => packed || (packed = site.pack({ updated: snap.updated, onsaleAt: snap.onsaleAt, onsale: snap.onsale, pushedAt: snap.pushedAt }));
 
+/* ----- "Wrong URL" reports from people on the site, kept until Sift collects them ----- */
+const flags = new Map();
+const saveFlags = () => kv.set('sift:flags', JSON.stringify([...flags])).catch(() => {});
+async function loadFlags() { try { const v = await kv.get('sift:flags'); if (v) for (const [id, x] of JSON.parse(v)) flags.set(id, x); } catch { /* none yet */ } }
+const onFlag = async (by, id) => {
+  const e = byId.get(id); if (!e || flags.size >= 2000) return;
+  flags.set(id, { by, at: Date.now() }); e.url = ''; e.urlFallback = false; saveFlags(); // the link disappears for everyone straight away; Sift fixes it properly on its next visit
+};
+
 /* ----- Sift on the PC sends the scan here ----- */
 const PUSH = E.SIFT_PUSH_TOKEN ? sha(E.SIFT_PUSH_TOKEN) : null, bad = new Map();
 const readRaw = (req, max) => new Promise((ok, no) => { let n = 0; const parts = []; req.on('data', c => { n += c.length; if (n > max) { no(new Error('big')); req.destroy(); } else parts.push(c); }); req.on('end', () => ok(Buffer.concat(parts))); req.on('error', no); });
 async function route(req, res, p, h) {
   if (p === '/health') { res.setHeader('X-Pushed-At', String(snap.pushedAt || 0)); h.send(res, 200, 'ok', 'text/plain'); return true; }
-  if (p !== '/push') return false;
-  if (req.method !== 'POST') { h.send(res, 404, 'Not found', 'text/plain'); return true; }
+  if (p !== '/push' && p !== '/flags' && p !== '/flags/clear') return false;
+  if (req.method !== (p === '/flags' ? 'GET' : 'POST')) { h.send(res, 404, 'Not found', 'text/plain'); return true; }
   const ip = h.ipOf(req), f = bad.get(ip) || { n: 0, until: 0 };
   if (f.until > Date.now()) { h.json(res, 429, { error: 'Too many tries.' }); return true; }
   const given = /^Bearer (.{8,200})$/.exec(req.headers.authorization || '');
   if (!PUSH || !given || !crypto.timingSafeEqual(sha(given[1]), PUSH)) { f.n++; if (f.n >= 5) f.until = Date.now() + 15 * 60e3; bad.set(ip, f); h.json(res, 401, { error: 'Wrong push token.' }); return true; }
   bad.delete(ip);
+  if (p === '/flags') { h.json(res, 200, { flags: [...flags].map(([id, x]) => ({ id, by: x.by, at: x.at })) }); return true; }
+  if (p === '/flags/clear') {
+    try { const j = JSON.parse((await readRaw(req, 200e3)).toString('utf8')); for (const id of Array.isArray(j.ids) ? j.ids.slice(0, 2000) : []) flags.delete(String(id)); saveFlags(); h.json(res, 200, { ok: 1 }); } catch { h.json(res, 400, { error: 'Could not read that.' }); }
+    return true;
+  }
   try {
     let raw = await readRaw(req, 40e6); if (/gzip/.test(req.headers['content-encoding'] || '')) raw = zlib.gunzipSync(raw, { maxOutputLength: 200e6 });
     const s = JSON.parse(raw.toString('utf8')); if (!Array.isArray(s.events)) throw new Error('no events');
@@ -129,8 +144,8 @@ async function route(req, res, p, h) {
 }
 
 (async () => {
-  site = WEB.create({ file: '', persist, route, trustProxy: true, getStamp: () => ({ pushedAt: snap.pushedAt, ver: VER }), getData, getPicks, getByIds, getSales, getLogos: async () => snap.logos, log, seal, unseal });
-  await site.init(); await loadSnap().catch(e => log('no saved scan yet:', e.message));
+  site = WEB.create({ file: '', persist, route, trustProxy: true, getStamp: () => ({ pushedAt: snap.pushedAt, ver: VER }), onFlag, getData, getPicks, getByIds, getSales, getLogos: async () => snap.logos, log, seal, unseal });
+  await site.init(); await loadSnap().catch(e => log('no saved scan yet:', e.message)); await loadFlags();
   const mu = E.SIFT_MASTER_USER, mp = E.SIFT_MASTER_PASS;
   if (mu && mp) { if (!site.hasMaster() || !(await site.verify(mu, mp))) log('master login:', await site.setMaster(mu, mp)); }
   else log('WARNING: set SIFT_MASTER_USER and SIFT_MASTER_PASS so you can sign in.');

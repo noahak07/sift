@@ -136,3 +136,6 @@ td.good { color:var(--good); } td.bad { color:var(--bad); } td.mid { color:var(-
 .alltbl td { padding:5px 8px; border-top:1px solid var(--line); vertical-align:middle; }
 .alltbl td.btns { white-space:nowrap; }
 .alltbl td.btns .logo { padding:3px 6px; min-width:30px; }
+
+.card.ishidden { opacity:.55; }
+.card.ishidden:hover { opacity:.9; }

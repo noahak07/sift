@@ -282,7 +282,7 @@ const NA_CODES = new Set('AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY 
 const inNA = e => NA_CODES.has(String(e.state || '').trim().toUpperCase());
 function pickList(S, f) {
   const set = S.settings, from = new Date(Date.now() + set.minDays * 864e5).toISOString().slice(0, 10), q = norm(f.q || '');
-  const list = S.events.filter(e => !isParking(e.name) && e.day >= from && !S.hiddenShows[e.id] && !S.hiddenArtists[artistKey(e.name)] && e.s7 >= set.min7 && (set.naOnly === false || inNA(e)) &&
+  const list = S.events.filter(e => !isParking(e.name) && e.day >= from && (f.showHidden || (!S.hiddenShows[e.id] && !S.hiddenArtists[artistKey(e.name)])) && e.s7 >= set.min7 && (set.naOnly === false || inNA(e)) &&
    
     (!(f.gmin > 0) || (e.getin != null && e.getin >= f.gmin)) && (!(f.smin > 0) || (e[f.sdays || 's7'] || 0) >= f.smin) &&
     (!f.site || f.site === 'All' || catOf(e) === f.site) && (!q || norm(e.name + ' ' + e.venue + ' ' + e.city).includes(q)));

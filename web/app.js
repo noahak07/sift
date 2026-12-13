@@ -25,7 +25,7 @@ const api = async (path, body) => {
 };
 
 const st = { page: { rows: [], total: 0, base: 0, counts: {}, stats: {}, loading: false, err: '' }, known: {}, savedRows: [], me: null, office: { name: '', hidden: { shows: {}, artists: {} }, saved: {} }, data: null, logos: {}, sales: {}, asked: new Set(), users: [], offices: [], offInfo: [], showPw: false, msg: '', timer: null };
-const ui = { tab: 'picks', site: 'All', country: 'na', q: '', sort: 'score', gmin: 0, smin: 0, sdays: 's7', limit: 40, salesF: {}, salesOpen: {} };
+const ui = { tab: 'picks', site: 'All', country: 'na', showHidden: false, flagged: {}, q: '', sort: 'score', gmin: 0, smin: 0, sdays: 's7', limit: 40, salesF: {}, salesOpen: {} };
 const oh = () => st.office.hidden;
 
 /* ---------- cards (same markup as the app) ---------- */
@@ -65,10 +65,10 @@ function pickCard(e) {
   const [label, cls] = tier(e.score), why = [...(e.why || [])];
   if (e.vl != null && e.vl > 0 && e.vl <= 60) why.push(`only ${e.vl} listings on Vivid`);
   const warn = e.warn || [], pays = e.pay || [], saved = st.office.saved[e.id];
-  return `<article class="card" data-id="${esc(e.id)}">
+  return `<article class="card${e.hidden ? ' ishidden' : ''}" data-id="${esc(e.id)}">
     <div class="scorebox"><div class="ring ${cls}" style="--p:${+e.score || 0}"><span>${e.score}</span></div><span class="tier">${label}</span></div>
     <div class="body">
-      <div class="title">${esc(e.name)}<span class="tag site">${L.catOf(e) === 'Other' && e.site !== 'Other' && e.site !== 'Unknown' ? 'Other <small>(' + (e.siteHow === 'confirmed' ? 'TicketMetric says ' : 'maybe ') + esc(e.site) + ')</small>' : esc(L.catOf(e)) + (e.siteHow === 'ai' ? ' (AI found)' : e.siteHow === 'sos' ? ' (Shows On Sale)' : '')}</span><span class="tag">${esc(e.radar)}</span>${e.isNew ? '<span class="tag new">NEW</span>' : ''}${saved ? '<span class="tag warn">★ saved</span>' : ''}</div>
+      <div class="title">${esc(e.name)}${e.hidden ? '<span class="tag">Hidden</span>' : ''}<span class="tag site">${L.catOf(e) === 'Other' && e.site !== 'Other' && e.site !== 'Unknown' ? 'Other <small>(' + (e.siteHow === 'confirmed' ? 'TicketMetric says ' : 'maybe ') + esc(e.site) + ')</small>' : esc(L.catOf(e)) + (e.siteHow === 'ai' ? ' (AI found)' : e.siteHow === 'sos' ? ' (Shows On Sale)' : '')}</span><span class="tag">${esc(e.radar)}</span>${e.isNew ? '<span class="tag new">NEW</span>' : ''}${saved ? '<span class="tag warn">★ saved</span>' : ''}</div>
       <div class="meta">${esc(e.venue)} · ${esc(e.city)}${e.state ? ', ' + esc(e.state) : ''} · ${esc(fmtDay(e.day))} · in ${daysAway(e.day)} days${e.cap ? ' · holds ' + num(e.cap) : ''}</div>
       ${soldStrip(e)}
       <div class="stats">
@@ -85,7 +85,7 @@ function pickCard(e) {
       <div class="btns">${siteButtons(e)}</div>
       <div class="btns">
         <button data-act="watch">${saved ? '★ Saved' : '☆ Save'}</button>
-        <details class="more"><summary>⋯</summary><div><button data-act="hideShow">Hide this show</button><button data-act="hideArtist">Hide this artist</button></div></details>
+        <details class="more"><summary>⋯</summary><div>${e.hidden ? `<button data-act="unhide" data-type="${e.hidden}" data-key="${esc(e.hidden === 'show' ? e.id : e.hkey)}">Show this ${e.hidden} again</button>` : '<button data-act="hideShow">Hide this show</button><button data-act="hideArtist">Hide this artist</button>'}${ui.flagged[e.id] ? '<button disabled>Wrong URL reported ✓</button>' : '<button data-act="wrongUrl">Wrong URL</button>'}</div></details>
       </div>
     </div></article>`;
 }
@@ -128,7 +128,7 @@ function render() {
   $('#scantext').textContent = st.data ? 'Last scan ' + ago(st.data.updated) : 'Loading…';
   document.querySelectorAll('#tabs [data-tab]').forEach(t => t.classList.toggle('on', t.dataset.tab === ui.tab));
   const main = $('#list'), filt = ui.tab === 'picks' || ui.tab === 'soon';
-  $('#filters').hidden = !filt; $('#getinbox').hidden = ui.tab !== 'picks'; $('#soldbox').hidden = ui.tab !== 'picks'; $('#countrybox').hidden = ui.tab !== 'picks'; $('#tally').hidden = ui.tab !== 'picks';
+  $('#filters').hidden = !filt; $('#getinbox').hidden = ui.tab !== 'picks'; $('#soldbox').hidden = ui.tab !== 'picks'; $('#countrybox').hidden = ui.tab !== 'picks'; $('#hidbox').hidden = ui.tab !== 'picks'; $('#tally').hidden = ui.tab !== 'picks';
   if (ui.tab === 'people') { main.__h = null; return; }
   if (!st.data) { setHtml(main, '<div class="empty">Loading…</div>'); return; }
   const D = st.data;
@@ -235,7 +235,7 @@ async function loadData() { try { st.data = await api('/api/data'); render(); } 
 let pickSeq = 0;
 async function loadPicks(reset = true) {
   const P = st.page, seq = ++pickSeq, offset = reset ? 0 : P.rows.length;
-  const qs = new URLSearchParams({ site: ui.site, q: ui.q, sort: ui.sort, gmin: ui.gmin || '', smin: ui.smin || '', sdays: ui.sdays, country: ui.country, offset });
+  const qs = new URLSearchParams({ site: ui.site, q: ui.q, sort: ui.sort, gmin: ui.gmin || '', smin: ui.smin || '', sdays: ui.sdays, country: ui.country, hidden: ui.showHidden ? '1' : '', offset });
   // The last answer for the same filters is shown at once while the fresh one loads.
   const hid = st.office && st.office.hidden ? Object.keys(st.office.hidden.shows || {}).length + ':' + Object.keys(st.office.hidden.artists || {}).length : '', ck = qs.toString().replace(/&offset=\d+$/, '') + '|' + ((st.data && st.data.pushedAt) || 0) + '|' + hid;
   const pc = st.pc = st.pc || new Map(), hit = reset && pc.get(ck);
@@ -263,6 +263,7 @@ document.addEventListener('click', ev => {
   switch (t.dataset.act) {
     case 'more': return loadPicks(false);
     case 'watch': if (e) return officeCall('/api/office/save', { id: e.id, on: !st.office.saved[e.id] }); return;
+    case 'wrongUrl': if (e) { ui.flagged[e.id] = 1; e.url = ''; e.urlFallback = false; api('/api/office/wrongurl', { id: e.id }).catch(x => lost(x)); return render(); } return;
     case 'hideShow': if (e) return officeCall('/api/office/hide', { type: 'show', key: e.id, label: e.name }); return;
     case 'hideArtist': if (e) return officeCall('/api/office/hide', { type: 'artist', key: e.ak || L.artistKey(e.name), label: e.name }); return;
     case 'unhide': return officeCall('/api/office/unhide', { type: t.dataset.type, key: t.dataset.key });
@@ -285,6 +286,7 @@ document.addEventListener('change', ev => {
 });
 let qTimer = null;
 const gin = () => { ui.gmin = Math.max(0, Number($('#gmin').value) || 0); ui.smin = Math.max(0, Number($('#smin').value) || 0); ui.sdays = $('#sdays').value; ui.limit = 40; clearTimeout(qTimer); qTimer = setTimeout(() => { render(); if (ui.tab === 'picks') loadPicks(true); }, 450); };
+$('#showhid').addEventListener('change', e => { ui.showHidden = e.target.checked; ui.limit = 40; if (ui.tab === 'picks') loadPicks(true); });
 $('#country').addEventListener('change', e => { ui.country = e.target.value === 'all' ? 'all' : 'na'; ui.limit = 40; if (ui.tab === 'picks') loadPicks(true); });
 $('#gmin').addEventListener('input', gin); $('#smin').addEventListener('input', gin); $('#sdays').addEventListener('change', gin);
 $('#q').addEventListener('input', e => { ui.q = e.target.value; ui.limit = 40; clearTimeout(qTimer); qTimer = setTimeout(() => { render(); if (ui.tab === 'picks') loadPicks(true); }, 450); });

@@ -16,7 +16,7 @@ const DAY = 864e5;
 const ASSETS = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/style.css': ['style.css', 'text/css; charset=utf-8'], '/ui.css': ['ui.css', 'text/css; charset=utf-8'], '/lib.js': ['lib.js', 'text/javascript; charset=utf-8'] };
 const FILES = { 'index.html': 'web/index.html', 'app.js': 'web/app.js', 'style.css': 'web/style.css', 'ui.css': ['web/ui.css', 'ui/ui.css'], 'lib.js': 'lib.js' }; // the hosted copy only downloads web/, so ui.css is also kept in web/
 
-function create({ file, persist = null, route = null, trustProxy = false, getStamp = () => ({}), getData, getPicks = () => ({ rows: [], total: 0, base: 0, counts: {}, stats: {} }), getByIds = () => [], getSales = () => ({}), getLogos = async () => ({}), log = () => {}, seal = () => null, unseal = () => null }) {
+function create({ file, persist = null, route = null, trustProxy = false, getStamp = () => ({}), onFlag = async () => {}, getData, getPicks = () => ({ rows: [], total: 0, base: 0, counts: {}, stats: {} }), getByIds = () => [], getSales = () => ({}), getLogos = async () => ({}), log = () => {}, seal = () => null, unseal = () => null }) {
   let store = { users: {}, offices: {} };
   const kicked = new Map();     // sha256(token) -> when. Browsers that were signed out because the same login was used somewhere else.
   const sessions = new Map();   // sha256(token) -> { user, exp }. Only hashes are kept, so a copy of the file cannot be used to sign in.
@@ -185,7 +185,7 @@ function create({ file, persist = null, route = null, trustProxy = false, getSta
       const g = k => String(url.searchParams.get(k) || '');
       const off = Math.max(0, Math.round(Number(g('offset')) || 0));
       if (off > MAXOFFSET) return json(res, 200, { rows: [], total: 0, base: 0, counts: {}, stats: {}, capped: true });
-      const o = officeOf(me.name), r = getPicks({ site: g('site').slice(0, 30) || 'All', q: g('q').slice(0, 80), sort: SORTS.has(g('sort')) ? g('sort') : 'score', gmin: numq(g('gmin')), smin: numq(g('smin')), sdays: SDAYS.has(g('sdays')) ? g('sdays') : 's7', country: g('country') === 'all' ? 'all' : 'na', offset: off, hs: o.hidden.shows, ha: o.hidden.artists });
+      const o = officeOf(me.name), r = getPicks({ site: g('site').slice(0, 30) || 'All', q: g('q').slice(0, 80), sort: SORTS.has(g('sort')) ? g('sort') : 'score', gmin: numq(g('gmin')), smin: numq(g('smin')), sdays: SDAYS.has(g('sdays')) ? g('sdays') : 's7', country: g('country') === 'all' ? 'all' : 'na', showHidden: g('hidden') === '1', offset: off, hs: o.hidden.shows, ha: o.hidden.artists });
       remember(me, r.rows); return json(res, 200, r);
     }
     if (req.method === 'GET' && p === '/api/saved') {
@@ -193,6 +193,10 @@ function create({ file, persist = null, route = null, trustProxy = false, getSta
       const rows = getByIds(Object.keys(officeOf(me.name).saved).slice(0, 100)); remember(me, rows); return json(res, 200, { rows });
     }
     if (req.method === 'GET' && p === '/api/office') return json(res, 200, { ...officeView(officeOf(me.name)), stamp: getStamp() });
+    if (post && p === '/api/office/wrongurl') {
+      const id = String(body.id || '').slice(0, 300); if (!id) return json(res, 400, { error: 'Bad request' });
+      await onFlag(me.name, id); return json(res, 200, { ok: 1 });
+    }
     if (post && /^\/api\/office\/(hide|unhide|save)$/.test(p)) {
       const o = officeOf(me.name), act = p.slice(12), key = String(body.key || body.id || '').slice(0, 300), label = String(body.label || '').slice(0, 200);
       if (!key) return json(res, 400, { error: 'Bad request' });
