@@ -203,7 +203,7 @@ async function loadUsers() { try { const r = await api('/api/users'); st.users =
 
 /* ---------- sign in / out ---------- */
 function loginView(err) {
-  const wm = document.getElementById('wm'); if (wm) wm.remove(); st.page = { rows: [], total: 0, base: 0, counts: {}, stats: {}, loading: false, err: '' }; st.known = {}; st.savedRows = [];
+  st.page = { rows: [], total: 0, base: 0, counts: {}, stats: {}, loading: false, err: '' }; st.known = {}; st.savedRows = [];
   const u = h('input', { type: 'text', placeholder: 'Username', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false' });
   const p = h('input', { type: 'password', placeholder: 'Password', autocomplete: 'current-password' });
   const e = h('div', { class: 'err' }, err || '');
@@ -278,17 +278,11 @@ $('#q').addEventListener('input', e => { ui.q = e.target.value; ui.limit = 40; c
 $('#signout').addEventListener('click', async () => { try { await api('/api/logout', {}); } catch { /* gone */ } clearInterval(st.timer); loginView(); });
 $('#pwbtn').addEventListener('click', changePassword);
 
-// Faint name tag across the page, so a screenshot that gets passed around can be traced to the login it came from. Copying and printing are switched off.
-function watermark() {
-  const t = (st.me ? st.me.user : '').replace(/[<>&"']/g, '');
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="340" height="200"><text x="20" y="110" transform="rotate(-24 170 100)" font-family="sans-serif" font-size="20" fill="white" fill-opacity="0.05">${t} · ${st.office.name || ''}</text></svg>`;
-  let w = document.getElementById('wm'); if (!w) { w = document.createElement('div'); w.id = 'wm'; document.body.append(w); }
-  w.style.cssText = `position:fixed;inset:0;pointer-events:none;z-index:50;background:url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
-}
+// Copying and right-click are switched off on the picks.
 for (const ev of ['copy', 'cut', 'contextmenu', 'dragstart']) document.addEventListener(ev, e => { if (!/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) e.preventDefault(); });
 async function boot() {
   try { st.me = await api('/api/me'); } catch { return loginView(); }
-  $('#login').hidden = true; await Promise.all([loadOffice(), loadData(), loadPicks(true)]); loadLogos(); render(); watermark();
+  $('#login').hidden = true; await Promise.all([loadOffice(), loadData(), loadPicks(true)]); loadLogos(); render();
   clearInterval(st.timer); let n = 0;
   st.timer = setInterval(() => { if (!st.me || document.hidden) return; loadOffice(); if (++n % 3 === 0) { loadData(); if (ui.tab === 'picks') loadPicks(true); } }, 20000);
 }
