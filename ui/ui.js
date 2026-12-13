@@ -102,7 +102,7 @@ function pickCard(e) {
   return `<article class="card" data-id="${esc(e.id)}">
     <div class="scorebox"><div class="ring ${cls}" style="--p:${e.score}"><span>${e.score}</span></div><span class="tier">${label}</span></div>
     <div class="body">
-      <div class="title">${esc(e.name)}<span class="tag site">${L.catOf(e) === 'Other' && e.site !== 'Other' && e.site !== 'Unknown' ? 'Other <small>(' + (e.siteHow === 'confirmed' ? 'TicketMetric says ' : 'maybe ') + esc(e.site) + ')</small>' : esc(L.catOf(e)) + (e.siteHow === 'ai' ? ' (AI found)' : '')}</span><span class="tag">${esc(e.radar)}</span>${e.isNew ? '<span class="tag new">NEW</span>' : ''}${S.watch[e.id] ? '<span class="tag warn">★ saved</span>' : ''}</div>
+      <div class="title">${esc(e.name)}<span class="tag site">${L.catOf(e) === 'Other' && e.site !== 'Other' && e.site !== 'Unknown' ? 'Other <small>(' + (e.siteHow === 'confirmed' ? 'TicketMetric says ' : 'maybe ') + esc(e.site) + ')</small>' : esc(L.catOf(e)) + (e.siteHow === 'ai' ? ' (AI found)' : e.siteHow === 'sos' ? ' (Shows On Sale)' : '')}</span><span class="tag">${esc(e.radar)}</span>${e.isNew ? '<span class="tag new">NEW</span>' : ''}${S.watch[e.id] ? '<span class="tag warn">★ saved</span>' : ''}</div>
       <div class="meta">${esc(e.venue)} · ${esc(e.city)}${e.state ? ', ' + esc(e.state) : ''} · ${esc(fmtDay(e.day))} · in ${daysAway(e.day)} days${e.cap ? ' · holds ' + num(e.cap) : ''}</div>
       ${soldStrip(e)}
       <div class="stats">
@@ -147,7 +147,7 @@ function allList() {
   return cached('all', [ver, ui.q, ui.sort], () => {
     const up = new Map(S.upcoming.map(x => [keyOf(x), x]));
     const rows = [];
-    for (const e of S.events) { if (L.isParking(e.name)) continue; const x = up.get(keyOf(e)); rows.push({ ...e, from: e.siteHow === 'confirmed' || e.siteHow === 'ai' || x ? 'Both' : 'DataIQ', sale: x ? x.sale : '', maxPrice: x ? x.maxPrice : null }); }
+    for (const e of S.events) { if (L.isParking(e.name)) continue; const x = up.get(keyOf(e)); rows.push({ ...e, from: e.siteHow === 'confirmed' || e.siteHow === 'ai' || e.siteHow === 'sos' || x ? 'Both' : 'DataIQ', sale: x ? x.sale : '', maxPrice: x ? x.maxPrice : null }); }
     for (const t of S.tmOnly || []) rows.push({ ...t, siteHow: 'confirmed', from: 'TicketMetric' });
     const q = L.norm(ui.q || '');
     const list = rows.filter(r => !q || L.norm(r.name + ' ' + r.venue + ' ' + (r.city || '')).includes(q));

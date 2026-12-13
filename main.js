@@ -12,7 +12,7 @@ const VERSION = require('./package.json').version;
 
 if (process.env.SIFT_DATA) app.setPath('userData', process.env.SIFT_DATA);
 if (process.env.SIFT_TEST) {
-  app.commandLine.appendSwitch('host-resolver-rules', 'MAP dataiq-mirror.vercel.app 127.0.0.1:8443, MAP app.ticketmetric.io 127.0.0.1:8443, MAP www.vividseats.com 127.0.0.1:8443, MAP api.anthropic.com 127.0.0.1:8443, MAP app.showsonsale.com 127.0.0.1:8443, MAP neo.showsonsale.com 127.0.0.1:8443, MAP generativelanguage.googleapis.com 127.0.0.1:8443, MAP app.ticketmaster.com 127.0.0.1:8443, MAP www.eventim.us 127.0.0.1:8443, MAP www.ticketmaster.com 127.0.0.1:8443');
+  app.commandLine.appendSwitch('host-resolver-rules', 'MAP dataiq-mirror.vercel.app 127.0.0.1:8443, MAP app.ticketmetric.io 127.0.0.1:8443, MAP www.vividseats.com 127.0.0.1:8443, MAP api.anthropic.com 127.0.0.1:8443, MAP app.showsonsale.com 127.0.0.1:8443, MAP redirect.showsonsale.com 127.0.0.1:8443, MAP www.axs.com 127.0.0.1:8443, MAP neo.showsonsale.com 127.0.0.1:8443, MAP generativelanguage.googleapis.com 127.0.0.1:8443, MAP app.ticketmaster.com 127.0.0.1:8443, MAP www.eventim.us 127.0.0.1:8443, MAP www.ticketmaster.com 127.0.0.1:8443');
   app.commandLine.appendSwitch('ignore-certificate-errors');
 }
 if (!app.requestSingleInstanceLock()) { app.quit(); }
@@ -393,6 +393,86 @@ async function readSos(manual) {
   finally { sosBusy = false; if (w && !w.isDestroyed()) w.destroy(); }
 }
 // Once a day at 7:00 AM (or when Sift is first open after 7), never again that day unless you press Refresh.
+/* ---------- finding the real ticket page through Shows On Sale ("On any day" search) ---------- */
+// Follows Shows On Sale's own signed link until it reaches the ticket seller's page for that one show.
+function resolveRedirect(first) {
+  return new Promise(resolve => {
+    let settled = false; const fin = v => { if (!settled) { settled = true; resolve(v); } };
+    const step = (url, n) => {
+      if (n > 6) return fin(null);
+      let moved = false, req;
+      try { req = require('electron').net.request({ url, session: ses('sos'), redirect: 'manual', useSessionCookies: true }); } catch { return fin(null); }
+      req.setHeader('user-agent', UA);
+      req.on('redirect', (status, method, next) => {
+        moved = true; try { req.abort(); } catch { /* done */ }
+        let u; try { u = new URL(next); } catch { return fin(null); }
+        if (u.protocol !== 'https:') return fin(null);
+        if (!/(^|\.)showsonsale\.com$/.test(u.hostname) && !AI.RESALE.test(next) && AI.isEventPage(next)) return fin(next);
+        step(next, n + 1);
+      });
+      req.on('response', r => { r.on('data', () => {}); r.on('error', () => {}); if (!moved) fin(null); });
+      req.on('error', () => { if (!moved) fin(null); });
+      req.end();
+      setTimeout(() => { if (!moved) { try { req.abort(); } catch { /* done */ } fin(null); } }, 15000);
+    };
+    step(first, 0);
+  });
+}
+const sosStat = { day: '', n: 0, found: 0 }, sosCache = new Map();
+const shareWords = (a, b) => { const A = new Set(L.norm(a).split(' ').filter(Boolean)), B = new Set(L.norm(b).split(' ').filter(Boolean)); let k = 0; for (const t of A) if (B.has(t)) k++; return k / Math.max(1, Math.min(A.size, B.size)); };
+async function sosFindTick() {
+  if (sosBusy || quitting || rt.accounts.sos !== 'ok') return;
+  const day = new Date().toLocaleDateString('en-CA'); if (sosStat.day !== day) Object.assign(sosStat, { day, n: 0, found: 0 });
+  const tried = id => { const d = S.details[id]; return d && d.sosTried && Date.now() - d.sosTried < 7 * 864e5; };
+  const cand = picks().filter(e => (!e.url || e.urlFallback) && !tried(e.id)).slice(0, 120);
+  if (!cand.length) return;
+  const groups = new Map();
+  for (const e of cand) { const k = L.artistKey(e.name); if (!k) continue; if (groups.has(k)) groups.get(k).push(e); else if (groups.size < 4) groups.set(k, [e]); }
+  if (!groups.size) return;
+  sosBusy = true; let w = null;
+  try {
+    const ck = await ses('sos').cookies.get({ domain: 'showsonsale.com' }); if (!ck.length) { account('sos', 'out'); return; }
+    w = await hidden('sos', SOS + '/dashboard'); await sleep(3000);
+    const here = new URL(w.webContents.getURL());
+    if (here.origin !== SOS || /\/login/.test(here.pathname)) { account('sos', 'out'); return; }
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/New_York';
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: tz }), tomorrow = new Date(Date.now() + 864e5).toLocaleDateString('en-CA', { timeZone: tz }), from = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+    const names = [...groups.values()].map(g => g[0].name.split(/:| - /)[0].replace(/[,&]/g, ' ').replace(/\s+/g, ' ').trim());
+    const asked = await Promise.all(names.map(async (n, i) => {
+      const hit = sosCache.get(L.artistKey(n)); if (hit && Date.now() - hit.at < 36e5) return hit.rows;
+      const api = `https://neo.showsonsale.com/api/events?q=${encodeURIComponent(tz)}&es=-1&p=all&d=-1&y=${today}&t=5&da=0&co=all&c=0&n=${encodeURIComponent(n)}&it=false&uoh=false&w=${tomorrow}`;
+      const r = await w.webContents.executeJavaScript(`(async () => { const c = new AbortController(); setTimeout(() => c.abort(), 70000); try { const r = await fetch(${JSON.stringify(api)}, { credentials: 'include', signal: c.signal }); if (!r.ok) return { error: r.status }; const j = await r.json(); return { rows: (j.events || []).filter(x => (x.venueDate || '') >= ${JSON.stringify(from)}).map(x => ({ name: x.name, venue: x.venue, vd: x.venueDate, st: x.saleType, url: x.eventUrl })) }; } catch (e) { return { error: String(e) }; } })()`, true).catch(e => ({ error: String(e.message) }));
+      if (r.error) { if (r.error === 401 || r.error === 403) account('sos', 'out'); return null; }
+      sosCache.set(L.artistKey(n), { at: Date.now(), rows: r.rows }); return r.rows;
+    }));
+    const keys = [...groups.keys()];
+    for (let i = 0; i < keys.length; i++) {
+      const rows = asked[i]; const shows = groups.get(keys[i]);
+      if (!rows) continue; // the lookup itself failed: try these again later
+      for (const e of shows) {
+        sosStat.n++;
+        const d = (S.details[e.id] = S.details[e.id] || {}); d.sosTried = Date.now();
+        const cands = rows.filter(r => String(r.vd).slice(0, 10) === e.day && r.url && (shareWords(r.venue, e.venue) >= 0.5 || L.norm(r.venue).includes(L.norm(e.venue)) || L.norm(e.venue).includes(L.norm(r.venue))))
+          .sort((a, b) => (/\/public/.test(b.url) ? 1 : 0) - (/\/public/.test(a.url) ? 1 : 0));
+        for (const c of cands.slice(0, 2)) {
+          source('Shows On Sale links', 'ok', `Looking up ${e.name}… (${sosStat.found} found today)`);
+          const final = await resolveRedirect(c.url);
+          if (!final) continue;
+          const cur = S.events.find(x => x.id === e.id) || e;
+          if (cur.url && !cur.urlFallback) break;
+          cur.url = final; cur.urlFallback = false; cur.site = L.siteName(L.siteFromUrl(final)) || L.siteFromUrl(final) || 'Other'; cur.siteHow = 'sos'; sosStat.found++;
+          mergeKnown([{ name: cur.name, venue: cur.venue, city: cur.city, day: cur.day, site: cur.site, url: final }]);
+          const k = S.known.find(x => x.url === final); if (k) k.how = 'sos';
+          log('sos find', cur.name, '|', cur.day, '|', new URL(final).host);
+          break;
+        }
+      }
+    }
+    source('Shows On Sale links', 'ok', `${sosStat.found} ticket pages found today (${sosStat.n} shows looked up)`);
+    retag(); save(); pushBg();
+  } catch (e) { log('sos find', e.message); }
+  finally { sosBusy = false; if (w && !w.isDestroyed()) w.destroy(); }
+}
 function onsaleTick() {
   if (rt.accounts.sos !== 'ok' || sosBusy || quitting) return;
   const now = new Date(), today = now.toLocaleDateString('en-CA');
@@ -1000,6 +1080,7 @@ app.whenReady().then(async () => {
   checkTm();
   checkSos();
   setInterval(onsaleTick, 60e3); setTimeout(onsaleTick, 9000);
+  setInterval(sosFindTick, 30e3); setTimeout(sosFindTick, 20000);
   if (!process.env.SIFT_NO_UPDATE) { setTimeout(checkUpdate, 4000); setInterval(checkUpdate, 6 * 36e5); }
   setInterval(() => {
     if (rt.update && !rt.active) restartForUpdate();
