@@ -906,6 +906,14 @@ async function askTick() {
 setInterval(verifyTick, 5000);
 // Ticket pages looked up by Claude in the chat arrive as files named claude-links-*.json in Sift's data folder. Each one is checked the same way as the AI helper's answers, then renamed to .done.
 function importLinks() {
+  // Lists of checked links as spreadsheets (links-fixed*.csv) are pinned the same way as the Import button does, then renamed to .done.
+  try {
+    for (const n of fs.readdirSync(app.getPath('userData')).filter(n => /^links-fixed.*\.csv$/i.test(n))) {
+      const f = path.join(app.getPath('userData'), n);
+      try { const o = importLinkList(f); log('auto import', n, o.pinned + ' pinned,', o.skipped + ' skipped,', o.unknown + ' unknown'); } catch (e) { log('auto import failed', n, e.message); }
+      try { fs.renameSync(f, f.replace(/\.csv$/i, '') + '.done'); } catch { /* leave it */ }
+    }
+  } catch { /* no data folder yet */ }
   let names = []; try { names = fs.readdirSync(app.getPath('userData')).filter(n => /^claude-links.*\.json$/.test(n)); } catch { return; }
   for (const n of names) {
     const f = path.join(app.getPath('userData'), n); let rows = [];
