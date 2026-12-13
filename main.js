@@ -1211,7 +1211,7 @@ app.whenReady().then(async () => {
   checkSos();
   setInterval(onsaleTick, 60e3); setTimeout(onsaleTick, 9000);
   setInterval(sosFindTick, 30e3); setTimeout(sosFindTick, 20000);
-  if (!process.env.SIFT_NO_UPDATE) { setTimeout(checkUpdate, 4000); setInterval(checkUpdate, 6 * 36e5); }
+  if (!process.env.SIFT_NO_UPDATE) { setTimeout(checkUpdate, 4000); setInterval(checkUpdate, 10 * 60e3); }
   setInterval(() => {
     if (rt.update && !rt.active) restartForUpdate();
     const h = S.settings.everyHours;
