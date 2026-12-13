@@ -14,7 +14,7 @@ const MAIN = 'Main';
 const DAY = 864e5;
 // The website uses the app's own stylesheet and logic (lib.js) so the two look and filter the same.
 const ASSETS = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/style.css': ['style.css', 'text/css; charset=utf-8'], '/ui.css': ['ui.css', 'text/css; charset=utf-8'], '/lib.js': ['lib.js', 'text/javascript; charset=utf-8'] };
-const FILES = { 'index.html': 'web/index.html', 'app.js': 'web/app.js', 'style.css': 'web/style.css', 'ui.css': 'ui/ui.css', 'lib.js': 'lib.js' };
+const FILES = { 'index.html': 'web/index.html', 'app.js': 'web/app.js', 'style.css': 'web/style.css', 'ui.css': ['web/ui.css', 'ui/ui.css'], 'lib.js': 'lib.js' }; // the hosted copy only downloads web/, so ui.css is also kept in web/
 
 function create({ file, persist = null, route = null, trustProxy = false, getStamp = () => ({}), getData, getPicks = () => ({ rows: [], total: 0, base: 0, counts: {}, stats: {} }), getByIds = () => [], getSales = () => ({}), getLogos = async () => ({}), log = () => {}, seal = () => null, unseal = () => null }) {
   let store = { users: {}, offices: {} };
@@ -267,7 +267,7 @@ function create({ file, persist = null, route = null, trustProxy = false, getSta
   async function start(mode, port) {
     await stop();
     if (mode !== 'local' && mode !== 'lan') return;
-    for (const [f, rel] of Object.entries(FILES)) { try { assets[f] = fs.readFileSync(path.join(__dirname, rel)); } catch { assets[f] = null; } }
+    for (const [f, rel] of Object.entries(FILES)) { assets[f] = null; for (const r of [].concat(rel)) { try { assets[f] = fs.readFileSync(path.join(__dirname, r)); break; } catch { /* try the next place */ } } }
     port = Math.min(65535, Math.max(1024, Math.round(Number(port)) || 8787));
     const s = http.createServer((req, res) => { handle(req, res).catch(e => { log('website error', e && e.message); try { json(res, 500, { error: 'Something went wrong.' }); } catch { /* closed */ } }); });
     s.requestTimeout = 20000; s.headersTimeout = 10000; s.keepAliveTimeout = 5000;

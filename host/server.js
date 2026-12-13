@@ -8,7 +8,7 @@ const os = require('os');
 const path = require('path');
 const RAW = process.env.SIFT_UPDATE_URL || 'https://raw.githubusercontent.com/noahak07/sift/main/';
 const ROOT = path.join(os.tmpdir(), 'sift-live');
-const NEED = p => p === 'web.js' || p === 'lib.js' || p === 'package.json' || p.startsWith('host/') || p.startsWith('web/');
+const NEED = p => p === 'web.js' || p === 'lib.js' || p === 'package.json' || p.startsWith('host/') || p.startsWith('web/') || p === 'ui/ui.css';
 const log = (...a) => console.log('[launcher]', ...a);
 const sha = b => crypto.createHash('sha256').update(b).digest('hex');
 const get = async p => { const r = await fetch(RAW + p + '?t=' + Date.now(), { signal: AbortSignal.timeout(20000) }); if (!r.ok) throw new Error(p + ' ' + r.status); return Buffer.from(await r.arrayBuffer()); };
