@@ -35,7 +35,7 @@ function soldStrip(e) {
 }
 function logoBtn(site, url, title, guess) {
   const img = st.logos[site];
-  return `<button class="logo${guess ? ' guess' : ''}" data-open="${esc(url)}" title="${esc(title)}">${img ? `<img src="${esc(img)}" alt="${esc(site)}"><span class="sr">${esc(site)}</span>` : `<span>${esc(site)}</span>`}</button>`;
+  return `<a class="logo${guess ? ' guess' : ''}" href="${/^https?:\/\//i.test(url) ? esc(url) : '#'}" target="_blank" rel="noopener noreferrer" data-open="${esc(url)}" title="${esc(title)}">${img ? `<img src="${esc(img)}" alt="${esc(site)}"><span class="sr">${esc(site)}</span>` : `<span>${esc(site)}</span>`}</a>`;
 }
 function siteButtons(e) {
   const link = https(e.url), out = [], site = e.site === 'Unknown' ? '' : e.site;
@@ -99,7 +99,7 @@ function soonCard(u) {
       <div class="stats"><div><b>${esc(saleLabel(u))}</b><small>${esc((u.kind || 'on sale').toLowerCase())}</small></div>${u.maxPrice ? `<div><b>${usd(u.maxPrice)}</b><small>top listed price</small></div>` : ''}</div>
       <div class="why">${esc((u.why || []).join(' · '))}</div>
     </div>
-    <div class="side"><div class="btns">${link ? `<button data-open="${esc(link)}">Open ↗</button>` : ''}</div>
+    <div class="side"><div class="btns">${link ? `<a class="abtn" href="${esc(link)}" target="_blank" rel="noopener noreferrer" data-open="${esc(link)}">Open ↗</a>` : ''}</div>
       <details class="more"><summary>⋯</summary><div><button data-act="hideShow">Hide this show</button><button data-act="hideArtist">Hide this artist</button></div></details></div></article>`;
 }
 const saleLabel = u => { const d = new Date(u.t); return isNaN(d) ? String(u.sale || '') : d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }); };
@@ -256,7 +256,7 @@ async function loadLogos() { try { st.logos = await api('/api/logos'); render();
 /* ---------- events ---------- */
 document.addEventListener('click', ev => {
   const t = ev.target.closest('[data-open],[data-act],[data-tab],[data-site]'); if (!t) return;
-  if (t.dataset.open) { const u = https(t.dataset.open); if (u) window.open(u, '_blank', 'noopener,noreferrer'); return; }
+  if (t.dataset.open) { ev.preventDefault(); const u = https(t.dataset.open); if (u) window.open(u, '_blank', 'noopener,noreferrer'); return; }
   if (t.dataset.tab) { ui.tab = t.dataset.tab; ui.limit = 40; ui.site = 'All'; ui.sort = ui.tab === 'soon' ? 'hour' : 'score'; if (ui.tab === 'people') { render(); peopleView(); loadUsers(); } else { render(); if (ui.tab === 'picks') loadPicks(true); if (ui.tab === 'saved') loadSaved(); } return; }
   if (t.dataset.site) { ui.site = t.dataset.site; ui.limit = 40; render(); if (ui.tab === 'picks') loadPicks(true); return; }
   const card = t.closest('[data-id],[data-up]'), id = card && (card.dataset.id || card.dataset.up), e = id && findEv(id);

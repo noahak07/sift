@@ -141,3 +141,6 @@ td.good { color:var(--good); } td.bad { color:var(--bad); } td.mid { color:var(-
 .card.ishidden:hover { opacity:.9; }
 input[type=number]{-moz-appearance:textfield;appearance:textfield}
 input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;appearance:none;margin:0;display:none}
+a.logo, a.abtn { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:6px 12px; cursor:pointer; color:var(--text); text-decoration:none; font:inherit; display:inline-block; }
+a.logo:hover, a.abtn:hover { border-color:#2d3b4e; background:#16202c; }
+a.logo img { -webkit-user-drag:auto; }

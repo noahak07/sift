@@ -78,7 +78,7 @@ function soldStrip(e) {
 let LOGOS = {};
 function logoBtn(site, url, title, guess) {
   const img = LOGOS[site];
-  return `<button class="logo${guess ? ' guess' : ''}" data-open="${esc(url)}" title="${esc(title)}">${img ? `<img src="${esc(img)}" alt="${esc(site)}"><span class="sr">${esc(site)}</span>` : `<span>${esc(site)}</span>`}</button>`;
+  return `<a class="logo${guess ? ' guess' : ''}" href="${/^https?:\/\//i.test(url) ? esc(url) : '#'}" target="_blank" rel="noopener noreferrer" data-open="${esc(url)}" title="${esc(title)}">${img ? `<img src="${esc(img)}" alt="${esc(site)}"><span class="sr">${esc(site)}</span>` : `<span>${esc(site)}</span>`}</a>`;
 }
 function siteButtons(e) {
   const d = S.details[e.id] || {}, link = https(e.url), out = [];
@@ -137,7 +137,7 @@ function soonCard(u) {
       <div class="stats"><div><b>${esc(saleLabel(u.sale))}</b><small>${esc((u.kind || 'on sale').toLowerCase())}</small></div>${u.maxPrice ? `<div><b>${usd(u.maxPrice)}</b><small>top listed price</small></div>` : ''}</div>
       <div class="why">${esc(u.why.join(' · '))}</div>
     </div>
-    <div class="side"><div class="btns">${link ? `<button data-open="${esc(link)}">Open ↗</button>` : ''}</div>
+    <div class="side"><div class="btns">${link ? `<a class="abtn" href="${esc(link)}" target="_blank" rel="noopener noreferrer" data-open="${esc(link)}">Open ↗</a>` : ''}</div>
       <details class="more"><summary>⋯</summary><div><button data-act="hideShow">Hide this show</button><button data-act="hideArtist">Hide this artist</button></div></details></div></article>`;
 }
 const upId = u => `up|${u.day}|${L.norm(u.venue)}|${L.artistKey(u.name)}`;
@@ -377,8 +377,8 @@ function csvText() {
 }
 
 document.addEventListener('click', async e => {
-  const t = e.target.closest('button'); if (!t || !S) return;
-  if (t.dataset.open) return call('open', t.dataset.open);
+  const t = e.target.closest('button,a[data-open]'); if (!t || !S) return;
+  if (t.dataset.open) { e.preventDefault(); return call('open', t.dataset.open); }
   if (t.dataset.tab) { ui.tab = t.dataset.tab; if (ui.tab === 'soon') ui.sort = 'hour'; ui.limit = 40; ui.open = null; return render(); }
   if (t.dataset.site) { ui.site = t.dataset.site; ui.limit = 40; return render(); }
   const act = t.dataset.act; if (!act) return;
