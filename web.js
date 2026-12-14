@@ -133,7 +133,7 @@ function create({ file, persist = null, route = null, trustProxy = false, getSta
     return u.all <= LIMITS.all && (!LIMITS[kind] || u[kind] <= LIMITS[kind]);
   }
   const remember = (me, rows) => { let set = shown.get(me.token); if (!set) { set = new Set(); shown.set(me.token, set); } for (const r of rows) set.add(r.id); if (set.size > 1500) for (const id of [...set].slice(0, set.size - 1500)) set.delete(id); };
-  const SORTS = new Set(['score', 's7', 's0', 'atp', 'getin', 'day']), SDAYS = new Set(['s0', 's3', 's7', 's14', 's30']);
+  const SORTS = new Set(['score', 's7', 's0', 'atp', 'getin', 'day', 'capLow', 'capHigh']), SDAYS = new Set(['s0', 's3', 's7', 's14', 's30']);
   const numq = v => { const n = Number(v); return isFinite(n) && n > 0 ? Math.min(n, 1e6) : 0; };
 
   async function handle(req, res) {
