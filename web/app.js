@@ -132,7 +132,7 @@ function render() {
   if (ui.tab === 'people') { main.__h = null; return; }
   if (!st.data) { setHtml(main, '<div class="empty">Loading…</div>'); return; }
   const D = st.data;
-  const sorts = ui.tab === 'soon' ? [['hour', 'By hour'], ['score', 'Best plays first']] : [['score', 'Best first'], ['s7', 'Sold in 7 days'], ['s0', 'Sold today'], ['atp', 'Average sold price'], ['getin', 'Get-in, lowest first'], ['day', 'Show date']];
+  const sorts = ui.tab === 'soon' ? [['hour', 'By hour'], ['score', 'Best plays first']] : [['score', 'Best first'], ['s7', 'Sold in 7 days'], ['s0', 'Sold today'], ['atp', 'Average sold price'], ['getin', 'Get-in, lowest first'], ['capLow', 'Capacity, smallest first'], ['capHigh', 'Capacity, largest first'], ['day', 'Show date']];
   if (!sorts.some(x => x[0] === ui.sort)) ui.sort = sorts[0][0];
   setHtml($('#sort'), sorts.map(([v, t]) => `<option value="${v}" ${ui.sort === v ? 'selected' : ''}>${t}</option>`).join(''));
   const more = n => n > ui.limit ? `<div class="empty"><button data-act="more">Show more (${num(n - ui.limit)} left)</button></div>` : '';

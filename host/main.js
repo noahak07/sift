@@ -94,7 +94,7 @@ function getPicks(o) {
   });
   const sorted = keep('l~' + bk + '~' + o.site + '~' + o.sort, () => {
     const list = o.site === 'All' ? B.base.slice() : B.base.filter(e => L.catOf(e) === o.site), k = o.sort;
-    if (k === 'getin') list.sort((a, b) => (a.getin ?? 1e9) - (b.getin ?? 1e9)); else if (k === 'day') list.sort((a, b) => a.day.localeCompare(b.day)); else if (k !== 'score') list.sort((a, b) => (b[k] ?? -1) - (a[k] ?? -1));
+    if (k === 'getin') list.sort((a, b) => (a.getin ?? 1e9) - (b.getin ?? 1e9)); else if (k === 'capLow') list.sort((a, b) => (a.cap > 0 ? a.cap : 1e12) - (b.cap > 0 ? b.cap : 1e12)); else if (k === 'capHigh') list.sort((a, b) => (b.cap > 0 ? b.cap : -1) - (a.cap > 0 ? a.cap : -1)); else if (k === 'day') list.sort((a, b) => a.day.localeCompare(b.day)); else if (k !== 'score') list.sort((a, b) => (b[k] ?? -1) - (a[k] ?? -1));
     return list; // 'score' is already the order pickList returns
   });
   const mark = e => o.hs[e.id] ? { ...e, hidden: 'show' } : o.ha[L.artistKey(e.name)] ? { ...e, hidden: 'artist', hkey: L.artistKey(e.name) } : e;

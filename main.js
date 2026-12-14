@@ -1137,7 +1137,7 @@ function webPicks(o) {
   for (const e of base) { const k = L.catOf(e); counts[k] = (counts[k] || 0) + 1; }
   const list = o.site === 'All' ? base : base.filter(e => L.catOf(e) === o.site);
   const k = o.sort, sorted = list.slice();
-  if (k === 'getin') sorted.sort((a, b) => (a.getin ?? 1e9) - (b.getin ?? 1e9)); else sorted.sort(k === 'day' ? (a, b) => a.day.localeCompare(b.day) : (a, b) => (b[k] ?? -1) - (a[k] ?? -1));
+  if (k === 'getin') sorted.sort((a, b) => (a.getin ?? 1e9) - (b.getin ?? 1e9)); else if (k === 'capLow') sorted.sort((a, b) => (a.cap > 0 ? a.cap : 1e12) - (b.cap > 0 ? b.cap : 1e12)); else if (k === 'capHigh') sorted.sort((a, b) => (b.cap > 0 ? b.cap : -1) - (a.cap > 0 ? a.cap : -1)); else sorted.sort(k === 'day' ? (a, b) => a.day.localeCompare(b.day) : (a, b) => (b[k] ?? -1) - (a[k] ?? -1));
   return { rows: sorted.slice(o.offset, o.offset + 40).map(e => o.showHidden ? { ...webEvent(e), ...hiddenMark(e, o.hs, o.ha) } : webEvent(e)), total: sorted.length, base: base.length, counts, stats: L.pickStats(SS), minDays: S.settings.minDays, min7: S.settings.min7 };
 }
 function webByIds(ids) { const want = new Set(ids); return S.events.filter(e => want.has(e.id)).slice(0, 100).map(webEvent); }

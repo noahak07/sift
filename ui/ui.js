@@ -153,7 +153,7 @@ function allList() {
     const q = L.norm(ui.q || '');
     const list = rows.filter(r => !q || L.norm(r.name + ' ' + r.venue + ' ' + (r.city || '')).includes(q));
     const k = ui.sort;
-    list.sort(k === 'name' ? (a, b) => a.name.localeCompare(b.name) : k === 'getin' ? (a, b) => (a.getin ?? 1e9) - (b.getin ?? 1e9) : k === 'day' ? (a, b) => a.day.localeCompare(b.day) : (a, b) => (b[k] ?? -1) - (a[k] ?? -1));
+    list.sort(k === 'name' ? (a, b) => a.name.localeCompare(b.name) : k === 'getin' ? (a, b) => (a.getin ?? 1e9) - (b.getin ?? 1e9) : k === 'capLow' ? (a, b) => (a.cap > 0 ? a.cap : 1e12) - (b.cap > 0 ? b.cap : 1e12) : k === 'capHigh' ? (a, b) => (b.cap > 0 ? b.cap : -1) - (a.cap > 0 ? a.cap : -1) : k === 'day' ? (a, b) => a.day.localeCompare(b.day) : (a, b) => (b[k] ?? -1) - (a[k] ?? -1));
     return list;
   });
 }
@@ -326,7 +326,7 @@ function render() {
   $('#tally').hidden = ui.tab !== 'picks';
   if (ui.tab === 'picks') { const t = cached('tally', [ver], () => L.pickStats(S)); const o = [[t.slow, `sold under ${set.min7} in 7 days`], [t.soon, `less than ${set.minDays} days away`], [t.parking, 'parking passes'], [t.abroad, 'outside the US and Canada'], [t.hidden, 'hidden by you'],].filter(x => x[0]);
     setHtml($('#tally'), `DataIQ has ${num(t.total)} shows. ${num(t.shown)} match your settings. Left out: ${o.map(x => num(x[0]) + ' ' + x[1]).join(', ') || 'none'}.`); }
-  const sorts = ui.tab === 'all' ? [['day', 'Show date'], ['s7', 'Sold in 7 days'], ['total', 'Total sold'], ['getin', 'Get-in, lowest first'], ['name', 'Name A to Z']] : ui.tab === 'soon' ? [['hour', 'By hour'], ['score', 'Best plays first']] : [['score', 'Best first'], ['s7', 'Sold in 7 days'], ['s0', 'Sold today'], ['atp', 'Average sold price'], ['getin', 'Get-in, lowest first'], ['day', 'Show date']];
+  const sorts = ui.tab === 'all' ? [['day', 'Show date'], ['s7', 'Sold in 7 days'], ['total', 'Total sold'], ['getin', 'Get-in, lowest first'], ['capLow', 'Capacity, smallest first'], ['capHigh', 'Capacity, largest first'], ['name', 'Name A to Z']] : ui.tab === 'soon' ? [['hour', 'By hour'], ['score', 'Best plays first']] : [['score', 'Best first'], ['s7', 'Sold in 7 days'], ['s0', 'Sold today'], ['atp', 'Average sold price'], ['getin', 'Get-in, lowest first'], ['capLow', 'Capacity, smallest first'], ['capHigh', 'Capacity, largest first'], ['day', 'Show date']];
   if (!sorts.some(x => x[0] === ui.sort)) ui.sort = sorts[0][0];
   setHtml($('#sort'), sorts.map(([v, t]) => `<option value="${v}" ${ui.sort === v ? 'selected' : ''}>${t}</option>`).join(''));
   // sites

@@ -288,6 +288,8 @@ function pickList(S, f) {
     (!f.site || f.site === 'All' || catOf(e) === f.site) && (!q || norm(e.name + ' ' + e.venue + ' ' + e.city).includes(q)));
   const k = f.sort || 'score';
   if (k === 'getin') return list.sort((a, b) => (a.getin ?? 1e9) - (b.getin ?? 1e9));
+  if (k === 'capLow') return list.sort((a, b) => (a.cap > 0 ? a.cap : 1e12) - (b.cap > 0 ? b.cap : 1e12) || (b.score ?? -1) - (a.score ?? -1));
+  if (k === 'capHigh') return list.sort((a, b) => (b.cap > 0 ? b.cap : -1) - (a.cap > 0 ? a.cap : -1) || (b.score ?? -1) - (a.score ?? -1));
   return list.sort(k === 'day' ? (a, b) => a.day.localeCompare(b.day) : (a, b) => (b[k] ?? -1) - (a[k] ?? -1));
 }
 
