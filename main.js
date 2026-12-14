@@ -6,7 +6,6 @@ const fs = require('fs');
 const zlib = require('zlib');
 const L = require('./lib.js');
 const src = require('./sources.js');
-const { ticketmetric } = require('./tm.js');
 const updater = require('./update.js');
 const AI = require('./ai.js');
 const WEB = require('./web.js');
@@ -15,26 +14,23 @@ const VERSION = require('./package.json').version;
 
 if (process.env.SIFT_DATA) app.setPath('userData', process.env.SIFT_DATA);
 if (process.env.SIFT_TEST) {
-  app.commandLine.appendSwitch('host-resolver-rules', 'MAP dataiq-mirror.vercel.app 127.0.0.1:8443, MAP app.ticketmetric.io 127.0.0.1:8443, MAP www.vividseats.com 127.0.0.1:8443, MAP api.anthropic.com 127.0.0.1:8443, MAP app.showsonsale.com 127.0.0.1:8443, MAP redirect.showsonsale.com 127.0.0.1:8443, MAP www.axs.com 127.0.0.1:8443, MAP neo.showsonsale.com 127.0.0.1:8443, MAP generativelanguage.googleapis.com 127.0.0.1:8443, MAP app.ticketmaster.com 127.0.0.1:8443, MAP www.eventim.us 127.0.0.1:8443, MAP www.ticketmaster.com 127.0.0.1:8443');
+  app.commandLine.appendSwitch('host-resolver-rules', 'MAP dataiq-mirror.vercel.app 127.0.0.1:8443, MAP www.vividseats.com 127.0.0.1:8443, MAP api.anthropic.com 127.0.0.1:8443, MAP app.showsonsale.com 127.0.0.1:8443, MAP redirect.showsonsale.com 127.0.0.1:8443, MAP www.axs.com 127.0.0.1:8443, MAP neo.showsonsale.com 127.0.0.1:8443, MAP generativelanguage.googleapis.com 127.0.0.1:8443, MAP app.ticketmaster.com 127.0.0.1:8443, MAP www.eventim.us 127.0.0.1:8443, MAP www.ticketmaster.com 127.0.0.1:8443');
   app.commandLine.appendSwitch('ignore-certificate-errors');
 }
 if (!app.requestSingleInstanceLock()) { app.quit(); }
 
-const TM_UPCOMING = src.ORIGIN.tm + '/dashboard/upcoming';
-const TM_SALES = src.ORIGIN.tm + '/dashboard/secondary-top-selling';
-const PART = { dataiq: 'persist:dataiq', tm: 'persist:tm', vivid: 'persist:vivid', verify: 'persist:verify', sos: 'persist:sos' };
+const PART = { dataiq: 'persist:dataiq', vivid: 'persist:vivid', verify: 'persist:verify', sos: 'persist:sos' };
 const DEFAULTS = {
   fee: 3, cushion: 10, minDays: 14, min7: 10, bigName: 5000, hideBig: true, nosport: false,
-  aiOn: true, aiDaily: 150, deepCount: 0, salesCount: 0, autoPull: 3, linkCount: 0, allShows: 1, // 0 means every show
-  lists: { AXS: true, SeatGeek: true, Dice: true, AdmitOne: true, 'Primary Others': true, Ticketmaster: false },
+  aiOn: true, aiDaily: 150, deepCount: 0, autoPull: 3, allShows: 1, // 0 means every show
   naOnly: true, everyHours: 24, startWithWindows: false, notify: true, web: 'off', webPort: 8787, webPublic: false
 };
-const NUMERIC = ['fee', 'cushion', 'minDays', 'min7', 'bigName', 'deepCount', 'salesCount', 'autoPull', 'linkCount', 'aiDaily', 'everyHours'];
+const NUMERIC = ['fee', 'cushion', 'minDays', 'min7', 'bigName', 'deepCount', 'autoPull', 'aiDaily', 'everyHours'];
 const BOOLEAN = ['naOnly', 'aiOn', 'hideBig', 'nosport', 'startWithWindows', 'notify'];
 
-let S = { tmOnly: [], urlChecks: {}, aiVivid: {}, ai: { day: '', n: 0, found: 0, searches: 0 }, tmapi: { day: '', n: 0, found: 0 }, settings: { ...DEFAULTS }, events: [], upcoming: [], details: {}, known: [], venueSites: {}, hiddenArtists: {}, hiddenShows: {}, watch: {}, faces: {}, lastScan: null };
-const rt = { active: false, text: '', pct: 0, sources: {}, accounts: { dataiq: 'unknown', tm: 'unknown', sos: 'unknown' }, error: '', busy: {}, tick: 0 };
-const run = { stop: false, tmWin: null, wins: [] };
+let S = { urlChecks: {}, aiVivid: {}, ai: { day: '', n: 0, found: 0, searches: 0 }, tmapi: { day: '', n: 0, found: 0 }, settings: { ...DEFAULTS }, events: [], details: {}, known: [], venueSites: {}, hiddenArtists: {}, hiddenShows: {}, watch: {}, faces: {}, lastScan: null };
+const rt = { active: false, text: '', pct: 0, sources: {}, accounts: { dataiq: 'unknown', sos: 'unknown' }, error: '', busy: {}, tick: 0 };
+const run = { stop: false, wins: [] };
 let win = null, tray = null, quitting = false, artists = new Map();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const logFile = () => path.join(app.getPath('userData'), 'sift.log');
@@ -53,21 +49,29 @@ function loadState() {
   try { o = JSON.parse(fs.readFileSync(stateFile(), 'utf8')); } catch { /* first run */ }
   S = { ...S, ...o };
   S.onsale = S.onsale || { date: '', at: 0, rows: [] }; S.urlChecks = S.urlChecks || {}; S.pins = S.pins || {}; S.aiVivid = S.aiVivid || {}; S.ai = S.ai || { day: '', n: 0, found: 0, searches: 0 }; S.tmapi = S.tmapi || { day: '', n: 0, found: 0 };
-  S.settings = { ...DEFAULTS, ...(o.settings || {}), lists: { ...DEFAULTS.lists, ...((o.settings || {}).lists || {}) } };
+  S.settings = { ...DEFAULTS, ...(o.settings || {}) }; delete S.settings.lists; delete S.settings.salesCount; delete S.settings.linkCount;
   // One-time move from the old small limits to "every show" (0).
   // Drop guessed Ticketmaster pages saved by older versions: ids starting with Z are not real page addresses (they give a 404).
   const bad = u => /ticketmaster\.com\/event\/Z/i.test(u || '');
   for (const e of S.events || []) if (e.urlFallback || bad(e.url)) { e.url = ''; e.urlFallback = false; }
   for (const k of S.known || []) if (bad(k.url)) k.url = '';
   for (const e of S.events || []) if (e.url && !e.urlFallback) { const s = L.siteFromUrl(e.url); if (s) e.site = s; }
-  for (const e of S.upcoming || []) if (bad(e.url)) e.url = '';
   // Take back AI answers that were an artist, venue or home page instead of the one show, and let the helper try those shows again.
   S.details = S.details || {};
   for (const e of S.events || []) if (e.siteHow === 'ai' && e.url && !AI.isEventPage(e.url)) { e.url = ''; e.urlFallback = false; e.site = 'Unknown'; e.siteHow = ''; if (S.details[e.id]) delete S.details[e.id].aiTried; }
   S.known = (S.known || []).filter(k => !(k.how === 'ai' && k.url && !AI.isEventPage(k.url)));
   // One-time: Sift now scans once a day by itself. This turns it on for installs that had it off; after this the choice in Settings is respected.
   if (!(o.settings || {}).dailyScan) { if (!(S.settings.everyHours > 0)) S.settings.everyHours = 24; S.settings.dailyScan = 1; }
-  if (!(o.settings || {}).allShows) { S.settings.deepCount = 0; S.settings.salesCount = 0; S.settings.linkCount = 0; S.settings.allShows = 1; }
+  if (!(o.settings || {}).allShows) { S.settings.deepCount = 0; S.settings.allShows = 1; }
+  // TicketMetric is no longer used by Sift: forget the lists and per-show numbers that came from it.
+  delete S.upcoming; delete S.tmOnly;
+  for (const d of Object.values(S.details)) if (d) { delete d.sales; delete d.salesAt; delete d.salesTotal; delete d.salesNote; delete d.seatgeek; delete d.linkTried; }
+}
+// Removes the saved TicketMetric login, its browser session and the old sales file from this PC.
+function dropTicketMetric() {
+  try { fs.unlinkSync(path.join(app.getPath('userData'), 'sales.json')); } catch { /* none */ }
+  try { const c = readCreds(); if (c.tm) { delete c.tm; writeCreds(c); } } catch { /* nothing saved */ }
+  try { session.fromPartition('persist:tm').clearStorageData().catch(() => {}); } catch { /* ignore */ }
 }
 let saveTimer = null;
 // Saving writes the whole list, so it is batched: a save is requested often by the background helpers but done at most every 20 seconds.
@@ -101,23 +105,9 @@ function push() {
 const host = { state: 'off', at: 0, note: '', shows: 0, sig: '', busy: false, last: 0, ping: 0 };
 let hostCfg = () => null;
 const runtimeSnap = () => ({ host: { on: !!hostCfg(), state: host.state, at: host.at, note: host.note, shows: host.shows }, web: site ? site.status() : null, tunnel: { state: tun.state, url: tun.url, note: tun.note }, active: rt.active, text: rt.text, pct: rt.pct, sources: rt.sources, accounts: rt.accounts, error: rt.error, busy: rt.busy, saved: savedNames(), version: VERSION, update: rt.update || '', updateNote: rt.updateNote || '' });
-// Individual sales live in their own file and are sent to the window only for the cards it is showing right now.
-const salesFile = () => path.join(app.getPath('userData'), 'sales.json');
-let SALES = {}, salesTimer = null, salesDirty = false, want = new Set();
-function loadSales() {
-  try { SALES = JSON.parse(fs.readFileSync(salesFile(), 'utf8')) || {}; } catch { SALES = {}; }
-  for (const [id, d] of Object.entries(S.details || {})) if (d && d.sales) { if (!SALES[id]) SALES[id] = d.sales; delete d.sales; salesDirty = true; }
-}
-function saveSalesNow() {
-  clearTimeout(salesTimer); salesTimer = null; if (!salesDirty) return;
-  try { const f = salesFile(), t = f + '.tmp'; fs.writeFileSync(t, JSON.stringify(SALES)); fs.renameSync(t, f); salesDirty = false; } catch (e) { log('sales save failed', e.message); }
-}
-const saveSales = () => { salesDirty = true; if (!salesTimer) salesTimer = setTimeout(saveSalesNow, 60000); };
 const snapshot = () => {
-  const { known, venueSites, urlChecks, aiVivid, details, ...rest } = S;
-  const dv = Object.assign({}, details);
-  for (const id of want) if (SALES[id]) dv[id] = { ...(dv[id] || {}), sales: SALES[id] };
-  return { ...rest, details: dv, runtime: runtimeSnap() };
+  const { known, venueSites, urlChecks, aiVivid, ...rest } = S;
+  return { ...rest, runtime: runtimeSnap() };
 };
 function prog(text, pct) { rt.text = text; if (pct != null) rt.pct = pct; pushRt(); }
 function source(name, state, note) { rt.sources[name] = { state, note }; if (state === 'bad') log('source problem', name, note); pushRt(); }
@@ -167,7 +157,7 @@ function importLinkList(file) {
 
 /* ---------- your own browser extensions ---------- */
 // Unpacked extension folders (the ones with a manifest.json) are loaded into Sift's browser windows. Electron supports only part of the Chrome extension system, so a few extensions will not work.
-const EXT_SESSIONS = ['dataiq', 'tm', 'vivid', 'sos'], extIds = new Map();
+const EXT_SESSIONS = ['dataiq', 'vivid', 'sos'], extIds = new Map();
 async function loadExt(p) {
   const out = { path: p, name: path.basename(p), version: '', error: '' }, ids = [];
   try {
@@ -180,13 +170,13 @@ async function loadExt(p) {
 }
 // Opens an extension's toolbar popup (the dropdown under its pinned icon), or its settings page when it has no popup, in a Sift window. Each site's browser keeps its own copy of an extension's saved settings, so you choose which one to set up.
 function extOptions(p, which) {
-  p = String(p); which = EXT_SESSIONS.includes(which) ? which : 'tm';
+  p = String(p); which = EXT_SESSIONS.includes(which) ? which : 'dataiq';
   const id = (extIds.get(p) || []).find(x => x[0] === which);
   if (!id) throw new Error('This extension is not loaded yet. Check the error under it in Settings.');
   const m = JSON.parse(fs.readFileSync(path.join(p, 'manifest.json'), 'utf8'));
   const page = (m.action && m.action.default_popup) || (m.browser_action && m.browser_action.default_popup) || (m.options_ui && m.options_ui.page) || m.options_page;
   if (!page) throw new Error('This extension has no settings page or popup to open.');
-  const w = new BrowserWindow({ width: 560, height: 760, parent: win || undefined, title: (m.name || 'Extension') + ' settings (' + ({ dataiq: 'DataIQ', tm: 'TicketMetric', vivid: 'Vivid Seats', sos: 'Shows On Sale' })[which] + ')', autoHideMenuBar: true, webPreferences: { partition: PART[which], sandbox: true, contextIsolation: true } });
+  const w = new BrowserWindow({ width: 560, height: 760, parent: win || undefined, title: (m.name || 'Extension') + ' settings (' + ({ dataiq: 'DataIQ', vivid: 'Vivid Seats', sos: 'Shows On Sale' })[which] + ')', autoHideMenuBar: true, webPreferences: { partition: PART[which], sandbox: true, contextIsolation: true } });
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   w.loadURL('chrome-extension://' + id[1] + '/' + String(page).replace(/^\/+/, '')).catch(() => {});
 }
@@ -208,28 +198,14 @@ async function hidden(which, url) {
     dbg.on('message', (ev, method) => { if (method === 'Page.javascriptDialogOpening') dbg.sendCommand('Page.handleJavaScriptDialog', { accept: false }).catch(() => {}); });
     dbg.sendCommand('Page.enable').catch(() => {});
   } catch { /* fine */ }
-  w.webContents.on('console-message', (e, level, message) => {
-    const m = typeof e.message === 'string' ? e.message : message;
-    if (typeof m === 'string' && m.startsWith('@@')) prog('TicketMetric: ' + m.slice(2));
-  });
   if (url) { try { await w.loadURL(url); } catch (e) { if (!/ERR_ABORTED/.test(String(e))) { w.destroy(); throw e; } } }
   return w;
-}
-
-async function tmRun(w, url, job) {
-  try { await w.loadURL(url); } catch (e) { if (!/ERR_ABORTED/.test(String(e))) throw e; }
-  await sleep(1200);
-  await w.webContents.executeJavaScript('window.__siftStop = false');
-  const work = w.webContents.executeJavaScript(`(${ticketmetric.toString()})(${JSON.stringify(job)})`, true);
-  const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('TicketMetric took too long')), 20 * 60e3));
-  return Promise.race([work, timeout]);
 }
 
 function signIn(which) {
   const cfg = which === 'dataiq'
     ? { url: src.ORIGIN.dataiq + '/', title: 'Sign in to DataIQ' }
-    : which === 'sos' ? { url: SOS + '/login', title: 'Sign in to Shows On Sale (click Terminate connection if it asks)' }
-    : { url: src.ORIGIN.tm + '/authentication/login', title: 'Sign in to TicketMetric' };
+    : { url: SOS + '/login', title: 'Sign in to Shows On Sale (click Terminate connection if it asks)' };
   const w = new BrowserWindow({ width: 520, height: 760, parent: win || undefined, title: cfg.title, autoHideMenuBar: true, webPreferences: { partition: PART[which], sandbox: true, contextIsolation: true } });
   w.webContents.setUserAgent(UA);
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -257,7 +233,6 @@ function signIn(which) {
         }
       } catch { ok = false; }
     }
-    else { try { const u = new URL(w.webContents.getURL()); ok = u.origin === src.ORIGIN.tm && !/\/authentication\//.test(u.pathname); } catch { ok = false; } }
     if (ok && !w.isDestroyed()) { account(which, 'ok'); w.close(); if (which === 'sos') setTimeout(() => readSos(), 500); }
   };
   const timer = setInterval(check, 2000);
@@ -278,7 +253,7 @@ function writeCreds(o) {
   savedCache = null;
 }
 let savedCache = null;
-const savedNames = () => { if (!savedCache) { const c = readCreds(); savedCache = { dataiq: (c.dataiq && c.dataiq.u) || '', tm: (c.tm && c.tm.u) || '', sos: (c.sos && c.sos.u) || '', anthropic: c.anthropic ? 'API key' : '', gemini: c.gemini ? 'API key' : '', tmapi: c.tmapi ? 'API key' : '', host: (c.host && c.host.u) || '' }; } return savedCache; };
+const savedNames = () => { if (!savedCache) { const c = readCreds(); savedCache = { dataiq: (c.dataiq && c.dataiq.u) || '', sos: (c.sos && c.sos.u) || '', anthropic: c.anthropic ? 'API key' : '', gemini: c.gemini ? 'API key' : '', tmapi: c.tmapi ? 'API key' : '', host: (c.host && c.host.u) || '' }; } return savedCache; };
 
 // Fills in the site's own sign-in form inside the page, the way a person would. Runs in the page, so the password never goes anywhere else.
 async function fillLogin(u, p, submit = true) {
@@ -307,7 +282,7 @@ async function autoSignIn(which) {
   const c = readCreds()[which];
   if (!c || !c.u || !c.p) return false;
   log('auto sign-in', which);
-  const url = which === 'dataiq' ? src.ORIGIN.dataiq + '/' : src.ORIGIN.tm + '/authentication/login';
+  const url = src.ORIGIN.dataiq + '/';
   let w = null;
   try {
     w = await hidden(which, url);
@@ -316,9 +291,7 @@ async function autoSignIn(which) {
     await w.webContents.executeJavaScript(`(${fillLogin.toString()})(${JSON.stringify(c.u)}, ${JSON.stringify(c.p)})`, true).catch(() => {});
     for (let i = 0; i < 20; i++) {
       await sleep(1000);
-      let ok;
-      if (which === 'dataiq') ok = await src.dataiqSignedIn(ses('dataiq'));
-      else { try { const u = new URL(w.webContents.getURL()); ok = u.origin === src.ORIGIN.tm && !/\/authentication\//.test(u.pathname); } catch { ok = false; } }
+      const ok = await src.dataiqSignedIn(ses('dataiq'));
       if (ok) { account(which, 'ok'); return true; }
     }
     log('auto sign-in did not work for', which);
@@ -327,11 +300,11 @@ async function autoSignIn(which) {
   finally { if (w && !w.isDestroyed()) w.destroy(); }
 }
 
-// Whenever DataIQ or TicketMetric drops you back to "Sign in needed", sign back in by itself with the remembered login (at most once every 3 minutes per site).
+// Whenever DataIQ drops you back to "Sign in needed", sign back in by itself with the remembered login (at most once every 3 minutes per site).
 const authTry = {}; let authBusy = false;
 async function authTick() {
   if (authBusy || quitting) return;
-  for (const which of ['dataiq', 'tm']) {
+  for (const which of ['dataiq']) {
     if (rt.accounts[which] !== 'out') continue;
     const c = readCreds()[which]; if (!c || !c.u || !c.p) continue;
     if (Date.now() - ((authTry[which] || {}).at || 0) < 3 * 60e3) continue;
@@ -341,21 +314,6 @@ async function authTick() {
 }
 setInterval(authTick, 20e3); setTimeout(authTick, 12e3);
 
-// Is TicketMetric still signed in? It only allows one session, so signing in somewhere else logs Sift out.
-async function checkTm() {
-  let w = null;
-  try {
-    w = await hidden('tm', src.ORIGIN.tm + '/dashboard/secondary-top-selling');
-    await sleep(3500);
-    const u = new URL(w.webContents.getURL());
-    const ok = u.origin === src.ORIGIN.tm && !/\/authentication\//.test(u.pathname);
-    if (ok) account('tm', 'ok');
-    else if (!(await autoSignIn('tm'))) account('tm', 'out');
-  } catch (e) { log('tm check', e.message); }
-  finally { if (w && !w.isDestroyed()) w.destroy(); }
-}
-
-/* ---------- reading TicketMetric ---------- */
 function mergeKnown(rows) {
   const today = new Date().toISOString().slice(0, 10);
   const map = new Map(S.known.map(k => [k.day + '|' + L.norm(k.venue) + '|' + L.artistKey(k.name), k]));
@@ -390,8 +348,7 @@ function scoreEvents(raw) {
   }
   S.events = out;
   const keep = new Set(out.map(e => e.id));
-  for (const id of Object.keys(S.details)) if (!keep.has(id) && !String(id).startsWith('tm|')) delete S.details[id];
-  for (const id of Object.keys(SALES)) if (!keep.has(id) && !String(id).startsWith('tm|')) { delete SALES[id]; salesDirty = true; }
+  for (const id of Object.keys(S.details)) if (!keep.has(id)) delete S.details[id];
   retag();
 }
 function retag() {
@@ -399,21 +356,6 @@ function retag() {
   L.tagSites(S.events, S.known, S.venueSites);
   // Links you imported from the fix-links list stay on their shows through every scan and every finder.
   for (const e of S.events) { const p = S.pins && S.pins[e.id]; if (p && p.url) { e.url = p.url; e.urlFallback = false; e.site = p.site || 'Other'; e.siteHow = 'pinned'; } }
-  // Shows TicketMetric knows about that DataIQ does not list, so the All shows tab can hold both sources.
-  const have = new Set(S.events.map(e => e.day + '|' + L.norm(e.venue) + '|' + L.artistKey(e.name)));
-  const up = new Map(S.upcoming.map(u => [u.day + '|' + L.norm(u.venue) + '|' + L.artistKey(u.name), u]));
-  const only = [];
-  for (const k of S.known) {
-    const key = k.day + '|' + L.norm(k.venue) + '|' + L.artistKey(k.name);
-    if (have.has(key) || L.isParking(k.name)) continue;
-    const u = up.get(key) || {};
-    only.push({ id: 'tm|' + key, name: k.name, venue: k.venue, city: k.city || u.city || '', day: k.day, site: k.url ? (L.siteFromUrl(k.url) || k.site) : k.site, url: k.url || u.url || '', sale: k.sale || u.sale || '', maxPrice: u.maxPrice != null ? u.maxPrice : null });
-  }
-  S.tmOnly = only;
-  for (const u of S.upcoming) {
-    const a = artists.get(L.artistKey(u.name));
-    Object.assign(u, L.scoreUpcoming(u, a), { big: !!a && a.total >= S.settings.bigName });
-  }
   // Today's public on-sales from Shows On Sale, scored by how the artist has resold and how big the venue is.
   for (const u of (S.onsale && S.onsale.rows) || []) {
     const a = artists.get(L.artistKey(u.artist || u.name)) || artists.get(L.artistKey(u.name));
@@ -573,128 +515,14 @@ function onsaleTick() {
   if (!S.onsale || S.onsale.date !== today) readSos();
 }
 
-async function readTicketmetric(w) {
-  const set = S.settings;
-  const markets = Object.keys(set.lists).filter(m => set.lists[m]);
-  const problems = [], found = [];
-  const out = () => { account('tm', 'out'); source('TicketMetric', 'bad', 'Sign in needed'); return false; };
-  prog('TicketMetric: upcoming sales…', 12);
-  let r = await tmRun(w, TM_UPCOMING, { kind: 'upcoming', maxPages: 20 });
-  if (r.error === 'signin' && await autoSignIn('tm')) r = await tmRun(w, TM_UPCOMING, { kind: 'upcoming', maxPages: 20 });
-  if (r.error === 'signin') return out();
-  if (r.error) problems.push(r.error);
-  else {
-    S.upcoming = r.rows.filter(u => !L.isParking(u.name)).map(u => ({ ...u, day: L.dayOf(u.date), site: L.siteName(u.market) }));
-    mergeKnown(S.upcoming.map(u => ({ name: u.name, venue: u.venue, city: u.city.split(',')[0], day: u.day, site: u.site, url: u.url, sale: u.sale })));
-  }
-  account('tm', 'ok');
-  for (let i = 0; i < markets.length && !run.stop; i++) {
-    const market = markets[i];
-    prog(`TicketMetric: finding ${market} shows…`, 18 + i * 6);
-    r = await tmRun(w, TM_SALES, { kind: 'marketList', market, maxPages: 20 });
-    if (r.error === 'signin') return out();
-    if (r.error) { problems.push(market + ': ' + r.error); continue; }
-    const site = market === 'Primary Others' ? 'Other' : market;
-    found.push(...r.rows.map(x => ({ name: x.name, venue: x.venue, city: x.city, day: L.dayOf(x.date), site })));
-    const want = Math.min(r.total || 0, 2000);
-    if (r.rows.length < want * 0.8) problems.push(`read ${r.rows.length} of ${want} ${market} shows`);
-  }
-  mergeKnown(found);
-  retag();
-  source('TicketMetric', problems.length ? 'bad' : 'ok', problems.length ? problems[0] : `${found.length + S.upcoming.length} shows matched to a ticket site`);
-  return true;
-}
-
 /* ---------- looking closely at a few shows ---------- */
 // The list of shows is rebuilt at most every 10 seconds for the background helpers (building it for 30,000 shows is not free).
 let picksMemo = { t: 0, ev: null, list: [] };
 const picks = () => { if (picksMemo.ev !== S.events || Date.now() - picksMemo.t > 10000) picksMemo = { t: Date.now(), ev: S.events, list: L.pickList(S, { site: 'All', q: '' }) }; return picksMemo.list; };
 
-// A Ticketmaster link for a show believed to sell on AXS, Dice and so on is probably the resale page, so it is not used.
-const okLink = (e, got) => L.siteName(got.market) !== 'Ticketmaster' || !e.site || e.site === 'Ticketmaster' || e.site === 'Unknown' || e.siteHow === 'confirmed';
-
-// Extra hidden TicketMetric windows let several lookups run at the same time.
+// Extra hidden windows opened by a scan are closed again at the end.
 const closeWins = () => { for (const x of run.wins) if (x && !x.isDestroyed()) x.destroy(); run.wins = []; };
-async function tmParallel(w, events, salePages, size, onPart) {
-  const wins = [w];
-  for (let i = 1; i < Math.min(3, Math.ceil(events.length / size)) && !run.stop; i++) { try { const x = await hidden('tm'); run.wins.push(x); wins.push(x); } catch { break; } }
-  const queue = []; for (let i = 0; i < events.length; i += size) queue.push(events.slice(i, i + size));
-  let fatal = '';
-  await Promise.all(wins.map(async win => {
-    while (queue.length && !run.stop && !fatal) {
-      const part = queue.shift();
-      let r; try { r = await tmRun(win, TM_SALES, { kind: 'sales', salePages, events: part.map(e => ({ key: e.id, name: e.name, venue: e.venue, city: e.city, day: e.day })) }); } catch (e) { r = { error: e.message }; }
-      if (r.error) { fatal = r.error; return; }
-      onPart(part, r);
-    }
-  }));
-  return fatal;
-}
-
-/* ---------- individual sales for every upcoming show (DataIQ and TicketMetric-only) ---------- */
-const SALES_WINS = 4, SALES_BATCH = 6;
-function salesTargets() {
-  const from = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
-  const real = S.events.filter(e => !L.isParking(e.name) && e.day >= from && (S.settings.naOnly === false || L.inNA(e)));
-  const only = (S.tmOnly || []).filter(e => e.day >= from).map(e => ({ id: e.id, name: e.name, venue: e.venue, city: e.city, day: e.day, score: -1, tmOnly: true }));
-  const at = id => (S.details[id] || {}).salesAt || 0;
-  // never-read shows first (best scores first), then the ones read longest ago; anything read in the last 30 minutes is skipped
-  return [...real, ...only].filter(e => Date.now() - at(e.id) > 30 * 60e3).sort((a, b) => at(a.id) - at(b.id) || (b.score ?? -1) - (a.score ?? -1));
-}
-// Writes the TicketMetric calls the page makes (method, host, path, parameter names only) to the log, so the fast route can be found.
-function recordNet(win) {
-  try {
-    const dbg = win.webContents.debugger; if (!dbg.isAttached()) dbg.attach('1.3');
-    const seen = new Set();
-    dbg.on('message', (ev, method, p) => {
-      if (method !== 'Network.requestWillBeSent' || !p || !p.request || !/Fetch|XHR/.test(p.type || '')) return;
-      try { const u = new URL(p.request.url); const k = p.request.method + ' ' + u.host + u.pathname + (u.search ? ' ?' + [...u.searchParams.keys()].join(',') : ''); if (!seen.has(k) && seen.size < 60) { seen.add(k); log('tm net', k); } } catch { /* ignore */ }
-    });
-    dbg.sendCommand('Network.enable').catch(() => {});
-  } catch { /* fine */ }
-}
-let relogP = null;
-const relogin = () => relogP || (relogP = autoSignIn('tm').finally(() => { relogP = null; }));
-async function collectSales(list) {
-  if (!list.length || run.stop) return;
-  if (rt.accounts.tm === 'out' && !(await relogin())) { source('TicketMetric sales', 'bad', 'Sign in needed'); return; }
-  const det = id => (S.details[id] = S.details[id] || {});
-  const total = list.length; let done = 0, rows = 0, fails = 0, fatal = '';
-  const queue = []; for (let i = 0; i < list.length; i += SALES_BATCH) queue.push({ part: list.slice(i, i + SALES_BATCH), tries: 0, pages: i < 1500 ? 5 : 2 });
-  const wins = [];
-  for (let i = 0; i < Math.min(SALES_WINS, queue.length) && !run.stop; i++) { try { const x = await hidden('tm'); run.wins.push(x); wins.push(x); if (i === 0) recordNet(x); } catch { break; } }
-  if (!wins.length) return;
-  source('TicketMetric sales', 'ok', `0 of ${total.toLocaleString('en-US')} shows`);
-  await Promise.all(wins.map(async win => {
-    while (queue.length && !run.stop && !fatal) {
-      const job = queue.shift();
-      let r; try { r = await tmRun(win, TM_SALES, { kind: 'sales', salePages: job.pages, events: job.part.map(e => ({ key: e.id, name: e.name, venue: e.venue, city: e.city, day: e.day })) }); } catch (e) { r = { error: e.message }; }
-      if (r.error) {
-        if (r.error === 'signin') { account('tm', 'out'); if (job.tries++ < 3 && await relogin()) { queue.unshift(job); continue; } fatal = 'signin'; return; }
-        if (job.tries++ < 2) queue.push(job);
-        if (++fails >= 8) { fatal = r.error; return; }
-        continue;
-      }
-      fails = 0;
-      for (const e of job.part) {
-        const d = det(e.id); d.salesAt = Date.now();
-        const got = r.results[e.id];
-        if (!got) continue;
-        SALES[e.id] = (got.sales || []).slice(0, 40); d.salesTotal = got.totalRows; d.salesNote = got.note || ''; d.seatgeek = got.seatgeek; rows += (got.sales || []).length;
-        const real = !e.tmOnly && S.events.find(x => x.id === e.id);
-        if (real && got.url && got.market && okLink(real, got)) { real.site = L.siteName(got.market); real.siteHow = 'confirmed'; real.url = got.url; real.urlFallback = false; mergeKnown([{ name: real.name, venue: real.venue, city: real.city, day: real.day, site: real.site, url: got.url }]); }
-      }
-      done += job.part.length;
-      source('TicketMetric sales', 'ok', `${done.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} shows, ${rows.toLocaleString('en-US')} sales`);
-      saveSales(); save(); pushBg();
-    }
-  }));
-  if (fatal) source('TicketMetric sales', 'bad', fatal === 'signin' ? 'Sign in needed' : fatal);
-  else if (!run.stop) source('TicketMetric sales', 'ok', `${done.toLocaleString('en-US')} shows done, ${rows.toLocaleString('en-US')} sales`);
-  saveSales(); save(); push();
-}
-
-async function deepCheck(list, w, opts = {}) {
+async function deepCheck(list, opts = {}) {
   const det = id => (S.details[id] = S.details[id] || {});
   const dq = ses('dataiq');
   prog('DataIQ: section sales…', 62);
@@ -719,50 +547,21 @@ async function deepCheck(list, w, opts = {}) {
   const vividTask = (async () => {
     const withVivid = list.filter(e => e.vsId);
     if (!withVivid.length || run.stop) return;
-    prog('Vivid and TicketMetric: reading…', 68);
+    prog('Vivid: reading…', 68);
     const r = await src.vividCollect(ses('vivid'), url => hidden('vivid', url), withVivid.map(e => e.vsId), t => prog(t, 72), () => run.stop);
     for (const e of withVivid) if (r.out[e.vsId]) { const d = det(e.id); d.vivid = L.analyzeSections(r.out[e.vsId]); d.checked = Date.now(); }
     source('Vivid', r.error ? 'bad' : 'ok', r.error || `${Object.keys(r.out).length} shows checked`);
     save(); push();
   })().catch(e => { log('vivid', e); source('Vivid', 'bad', e.message); });
 
-  const salesTask = opts.noSales ? Promise.resolve() : collectSales(opts.salesList || list).catch(e => { log('sales', e); source('TicketMetric sales', 'bad', e.message); });
-
-  await Promise.all([vividTask, salesTask, pullTask]);
+  await Promise.all([vividTask, pullTask]);
   save();
-}
-
-/* ---------- finding the primary ticket page ---------- */
-// DataIQ only links Ticketmaster shows. For the rest (AXS, Dice, ...) TicketMetric has a "View on <site>" link,
-// so look each top pick up there until it has a link.
-async function findLinks(w, limit) {
-  const rank = e => (e.url && !e.urlFallback ? 9 : e.siteHow === 'confirmed' ? 5 : e.site === 'Unknown' ? 0 : 1);
-  const need = picks().filter(e => (!e.url || e.urlFallback) && !(S.details[e.id] && S.details[e.id].linkTried && Date.now() - S.details[e.id].linkTried < 36e5 * 6))
-    .sort((a, b) => rank(a) - rank(b)).slice(0, limit);
-  if (!need.length || !w || run.stop || rt.accounts.tm === 'out') return;
-  let n = 0, done = 0; const why = {};
-  prog(`TicketMetric: finding ticket pages (0 of ${need.length})…`, 90);
-  const fatal = await tmParallel(w, need, 0, 5, (part, r) => {
-    for (const e of part) {
-      const got = r.results[e.id]; if (!got) continue;
-      (S.details[e.id] = S.details[e.id] || {}).linkTried = Date.now();
-      if (got.seatgeek) S.details[e.id].seatgeek = got.seatgeek;
-      if (got.url && got.market && okLink(e, got)) { e.site = L.siteName(got.market); e.siteHow = 'confirmed'; e.url = got.url; e.urlFallback = false; n++; mergeKnown([{ name: e.name, venue: e.venue, city: e.city, day: e.day, site: e.site, url: got.url }]); }
-      else { why[got.note || 'no link'] = (why[got.note || 'no link'] || 0) + 1; log('link lookup', e.name, '|', e.venue, '|', e.day, '|', got.note || 'no link', '|', got.seen || ''); }
-    }
-    done += part.length;
-    prog(`TicketMetric: finding ticket pages (${done} of ${need.length})…`, 90 + Math.round(done / need.length * 8));
-    source('Ticket pages', 'ok', `${n} found, ${done} of ${need.length} looked up` + (Object.keys(why).length ? ' (' + Object.entries(why).map(([k, v]) => v + ' ' + k).join(', ') + ')' : ''));
-    save(); push();
-  });
-  if (fatal) { if (fatal === 'signin') account('tm', 'out'); source('Ticket pages', 'bad', fatal === 'signin' ? 'Sign in needed' : fatal); }
 }
 
 /* ---------- a scan ---------- */
 async function scan(auto) {
   if (rt.active) return;
   rt.active = true; run.stop = false; run.wins = []; rt.error = ''; rt.sources = {}; rt.pct = 1; rt.busy = {};
-  let w = null;
   const had = new Set(S.events.map(e => e.id));
   try {
     prog('Reading DataIQ…', 2);
@@ -776,17 +575,10 @@ async function scan(auto) {
     scoreEvents(r.events);
     S.lastScan = Date.now(); save(); push();
 
-    try {
-      w = await hidden('tm'); run.tmWin = w;
-      if (!run.stop) await readTicketmetric(w);
-    } catch (e) { source('TicketMetric', 'bad', e.message); }
     retag();
     save(); push();
 
-    const salesRun = collectSales(salesTargets()).catch(e => { log('sales', e); source('TicketMetric sales', 'bad', e.message); });
-    if (!run.stop) { try { await deepCheck(S.settings.deepCount > 0 ? picks().slice(0, S.settings.deepCount) : picks(), w, { noSales: true }); } catch (e) { log('deepCheck', e); source('Close look', 'bad', e.message); } }
-    if (!run.stop) { try { await findLinks(w, S.settings.linkCount || 1e9); } catch (e) { log('findLinks', e); source('Ticket pages', 'bad', e.message); } }
-    await salesRun;
+    if (!run.stop) { try { await deepCheck(S.settings.deepCount > 0 ? picks().slice(0, S.settings.deepCount) : picks()); } catch (e) { log('deepCheck', e); source('Close look', 'bad', e.message); } }
     prog(run.stop ? 'Stopped.' : 'Done.', 100);
     if (!run.stop && (auto || !win || !win.isFocused()) && S.settings.notify && Notification.isSupported()) {
       const fresh = picks().filter(e => !had.has(e.id) && e.score >= 75).length;
@@ -795,7 +587,6 @@ async function scan(auto) {
   } catch (e) {
     rt.error = e.message; prog('', 0);
   } finally {
-    if (w && !w.isDestroyed()) w.destroy();
     closeWins();
     rt.active = false; rt.busy = {}; save(); push();
   }
@@ -925,7 +716,7 @@ function importLinks() {
       let c = S.events.filter(e => e.day === r.day && L.artistKey(e.name) === key);
       if (c.length > 1 && r.venue) { const v = L.norm(r.venue); const w = c.filter(e => { const x = L.norm(e.venue); return x === v || x.includes(v) || v.includes(x); }); if (w.length) c = w; }
       for (const e of c) {
-        if (e.url && !e.urlFallback && e.siteHow !== 'ai' && e.siteHow !== 'venue' && e.siteHow !== 'id') continue; // never replace a page TicketMetric confirmed
+        if (e.url && !e.urlFallback && e.siteHow !== 'ai' && e.siteHow !== 'venue' && e.siteHow !== 'id') continue; // never replace a page that was already confirmed
         e.url = u; e.urlFallback = false; e.site = L.siteName(L.siteFromUrl(u)) || L.siteFromUrl(u) || 'Other'; e.siteHow = 'ai'; set++;
         mergeKnown([{ name: e.name, venue: e.venue, city: e.city, day: e.day, site: e.site, url: u }]);
         const k = S.known.find(x => x.url === u); if (k) k.how = 'ai';
@@ -983,35 +774,13 @@ setInterval(tmapiTick, 700);
 
 setInterval(askTick, 7000);
 
-// "Find primary": look up just this show's ticket page on TicketMetric.
-async function findOne(id) {
-  const e = S.events.find(x => x.id === id);
-  if (!e || rt.active) return;
-  rt.active = true; run.stop = false; rt.busy = { [id]: 'find' }; rt.error = ''; prog('Looking for the ticket page for ' + e.name + '…', null); push();
-  let w = null, found = false;
-  try {
-    w = await hidden('tm'); run.tmWin = w;
-    const fatal = await tmParallel(w, [e], 0, 1, (part, r) => {
-      const got = r.results[e.id]; if (!got) return;
-      (S.details[e.id] = S.details[e.id] || {}).linkTried = Date.now();
-      if (got.url && got.market && okLink(e, got)) { e.site = L.siteName(got.market); e.siteHow = 'confirmed'; e.url = got.url; e.urlFallback = false; found = true; mergeKnown([{ name: e.name, venue: e.venue, city: e.city, day: e.day, site: e.site, url: got.url }]); }
-      else log('find primary', e.name, '|', e.venue, '|', e.day, '|', got.note || 'no link', '|', got.seen || '');
-    });
-    if (fatal === 'signin') { account('tm', 'out'); rt.error = 'TicketMetric needs you to sign in.'; }
-    else if (fatal) rt.error = fatal;
-    else prog(found ? 'Found the ' + e.site + ' page for ' + e.name + '.' : 'No ticket page found on TicketMetric for ' + e.name + '.', 100);
-  } catch (x) { rt.error = x.message; }
-  finally { if (w && !w.isDestroyed()) w.destroy(); closeWins(); rt.active = false; rt.busy = {}; save(); push(); }
-}
-
 async function checkOne(id) {
   const e = S.events.find(x => x.id === id);
   if (!e || rt.active) return;
   rt.active = true; run.stop = false; rt.busy = { [id]: 'check' }; rt.error = ''; push();
-  let w = null;
-  try { w = await hidden('tm'); run.tmWin = w; await deepCheck([e], w, { salesList: [e], pull: 0 }); prog('Checked ' + e.name + '.', 100); }
+  try { await deepCheck([e], { pull: 0 }); prog('Checked ' + e.name + '.', 100); }
   catch (x) { rt.error = x.message; }
-  finally { if (w && !w.isDestroyed()) w.destroy(); closeWins(); rt.active = false; rt.busy = {}; save(); push(); }
+  finally { closeWins(); rt.active = false; rt.busy = {}; save(); push(); }
 }
 async function pullOne(id) {
   const e = S.events.find(x => x.id === id);
@@ -1112,11 +881,11 @@ function payRows(e) {
     const k = L.secKey(s.name), old = iq.get(k);
     if (old) { old.atp = (old.atp * old.qty + s.atp * s.qty) / (old.qty + s.qty); old.qty += s.qty; } else iq.set(k, { qty: s.qty, atp: s.atp });
   }
-  const tm = L.summarizeSales(SALES[e.id] || d.sales || []), out = [];
+  const out = [];
   for (const z of d.vivid.zones) {
-    let qty = 0, money = 0; const prices = [];
-    for (const s of z.sections) { const k = L.secKey(s.name); if (iq.has(k)) { qty += iq.get(k).qty; money += iq.get(k).qty * iq.get(k).atp; } if (tm.has(k)) prices.push(tm.get(k).median); }
-    const soldAvg = qty >= 3 ? money / qty : prices.length ? L.median(prices) : null;
+    let qty = 0, money = 0;
+    for (const s of z.sections) { const k = L.secKey(s.name); if (iq.has(k)) { qty += iq.get(k).qty; money += iq.get(k).qty * iq.get(k).atp; } }
+    const soldAvg = qty >= 3 ? money / qty : null;
     const pay = L.payUpTo(z.typical, soldAvg, S.settings);
     if (pay && soldAvg != null) out.push({ n: z.name, max: pay.max });
   }
@@ -1126,7 +895,7 @@ const WEB_KEEP = ['id', 'name', 'venue', 'city', 'state', 'day', 'cap', 'listed'
 const webEvent = e => {
   const o = {}; for (const k of WEB_KEEP) if (e[k] !== undefined) o[k] = e[k];
   const d = S.details[e.id] || {};
-  o.pay = payRows(e); o.vl = d.vivid && d.vivid.listings != null ? d.vivid.listings : null; if (d.seatgeek) o.sg = d.seatgeek;
+  o.pay = payRows(e); o.vl = d.vivid && d.vivid.listings != null ? d.vivid.listings : null;
   return o;
 };
 // The website never gets the whole list: it asks for one page of 40 shows at a time, already filtered here.
@@ -1151,25 +920,20 @@ function webData() {
   const v = site.pack({ updated: S.lastScan || 0, onsaleAt: (S.onsale && S.onsale.at) || 0, onsale: webOnsale() });
   webMemo = { t: Date.now(), v }; return v;
 }
-// Individual sales for the cards a visitor is looking at, a few at a time.
-const salesOf = id => { const d = S.details[id] || {}; return SALES[id] || d.salesNote ? { sales: (SALES[id] || []).slice(0, 40), total: d.salesTotal || 0, note: d.salesNote || '' } : null; };
-function webSales(ids) { const out = {}; for (const id of ids.slice(0, 40)) { const x = salesOf(id); if (x) out[id] = x; } return out; }
-
 /* ---------- hosted copy of the website (keeps working when Sift is closed) ---------- */
 // Sift sends each new scan to a small always-on server (Render + Upstash, both free). Only the website's own page data goes there, never a login or key from this PC.
 hostCfg = () => { const c = readCreds().host; return c && c.u && c.p ? { url: String(c.u).replace(/\/+$/, ''), token: c.p } : null; };
 function hostPayload() {
   const all = { ...S, settings: { ...S.settings, naOnly: false } }; // everything goes up; each viewer chooses All or US and CA only on the site
-  const events = L.pickList(all, { site: 'All', q: '' }).map(webEvent), sales = {};
-  for (const e of events) { const x = salesOf(e.id); if (x) sales[e.id] = x; }
-  return { updated: S.lastScan || 0, onsaleAt: (S.onsale && S.onsale.at) || 0, events, onsale: webOnsale(), sales, logos: logosOnce || {}, stats: L.pickStats(all), minDays: S.settings.minDays, min7: S.settings.min7 };
+  const events = L.pickList(all, { site: 'All', q: '' }).map(webEvent);
+  return { updated: S.lastScan || 0, onsaleAt: (S.onsale && S.onsale.at) || 0, events, onsale: webOnsale(), logos: logosOnce || {}, stats: L.pickStats(all), minDays: S.settings.minDays, min7: S.settings.min7 };
 }
 let logosOnce = null; logosReady.then(l => { logosOnce = l; }).catch(() => {});
 async function hostPush(force) {
   const cfg = hostCfg();
   if (!cfg) { if (host.state !== 'off') { host.state = 'off'; pushRt(); } return; }
   if (host.busy) return;
-  const sig = [S.lastScan, S.onsale && S.onsale.at, Object.keys(SALES).length, S.settings.minDays, S.settings.min7, Object.keys(S.hiddenShows).length, Object.keys(S.hiddenArtists).length, S.events.length].join('|');
+  const sig = [S.lastScan, S.onsale && S.onsale.at, S.settings.minDays, S.settings.min7, Object.keys(S.hiddenShows).length, Object.keys(S.hiddenArtists).length, S.events.length].join('|');
   const now = Date.now();
   if (!force && !(sig !== host.sig && now - host.last > 5 * 60e3) && now - host.last < 90 * 60e3) {
     if (host.state === 'ok' && now - host.ping > 5 * 60e3) { // keeps the free server awake while Sift is open, and notices if it restarted and lost the scan
@@ -1232,9 +996,8 @@ const actions = {
   forgetTmKey: () => { try { const c = readCreds(); delete c.tmapi; writeCreds(c); } catch { /* nothing saved */ } savedCache = null; push(); },
   forgetAiKey: () => { try { const c = readCreds(); delete c.anthropic; writeCreds(c); } catch { /* nothing saved */ } savedCache = null; push(); },
   scan: () => { scan(false); },
-  stop: () => { run.stop = true; prog('Stopping…'); for (const x of [run.tmWin, ...run.wins]) if (x && !x.isDestroyed()) x.webContents.executeJavaScript('window.__siftStop = true').catch(() => {}); },
+  stop: () => { run.stop = true; prog('Stopping…'); },
   check: id => checkOne(String(id)),
-  find: id => findOne(String(id)),
   openLog: () => { try { fs.appendFileSync(logFile(), ''); shell.showItemInFolder(logFile()); } catch { /* ignore */ } },
   checkUpdate: async () => {
     rt.updateNote = 'Checking…'; push();
@@ -1249,12 +1012,12 @@ const actions = {
   // With a remembered login the button signs in by itself, and only opens the site's own page if that does not work.
   signin: async which => {
     if (which === 'sos') return signIn('sos'); // it has a CAPTCHA, so you sign in yourself and Sift keeps the session
-    if (which !== 'dataiq' && which !== 'tm') return;
-    if (savedNames()[which]) { prog('Signing in to ' + (which === 'tm' ? 'TicketMetric' : 'DataIQ') + '…', null); const ok = await autoSignIn(which); prog('', null); if (ok) return; }
+    if (which !== 'dataiq') return;
+    if (savedNames()[which]) { prog('Signing in to DataIQ…', null); const ok = await autoSignIn(which); prog('', null); if (ok) return; }
     signIn(which);
   },
   saveLogin: (which, user, pass) => {
-    if (which !== 'dataiq' && which !== 'tm' && which !== 'sos' && which !== 'host') return 'bad';
+    if (which !== 'dataiq' && which !== 'sos' && which !== 'host') return 'bad';
     user = String(user || '').trim(); pass = String(pass || '');
     if (which === 'host' && !/^https:\/\/[a-z0-9.-]+(:\d+)?\/?$/i.test(user) && !(process.env.SIFT_TEST && /^http:\/\/(127\.0\.0\.1|localhost):\d+\/?$/.test(user))) return 'The server address looks like https://sift-abc1.onrender.com';
     if (!user || !pass || user.length > 200 || pass.length > 500) return 'Type both the username and the password.';
@@ -1264,9 +1027,8 @@ const actions = {
   forgetLogin: which => { try { const c = readCreds(); delete c[which]; writeCreds(c); } catch { /* nothing saved */ } if (which === 'host') { host.state = 'off'; host.sig = ''; host.last = 0; } push(); },
   hostNow: async () => { host.last = 0; await hostPush(true); push(); },
   refreshOnsale: () => { readSos(true); },
-  want: ids => { want = new Set((Array.isArray(ids) ? ids : []).filter(x => typeof x === 'string').slice(0, 300)); push(); },
   signout: async which => {
-    if (which !== 'dataiq' && which !== 'tm' && which !== 'sos') return;
+    if (which !== 'dataiq' && which !== 'sos') return;
     await ses(which).clearStorageData(); account(which, 'out');
   },
   watch: id => { id = String(id); S.watch[id] ? delete S.watch[id] : S.watch[id] = true; save(); push(); },
@@ -1331,7 +1093,6 @@ const actions = {
   webPublic: async on => { S.settings.webPublic = !!on; save(); if (on) { await tunnelStart(); } else tunnelStop(); push(); return tun.state === 'error' ? tun.note : 'ok'; },
   copyPublic: () => { if (tun.url) clipboard.writeText(tun.url); },
   webMaster: async (user, pass) => { const r = await site.setMaster(user, pass); push(); return r; },
-  setList: (name, v) => { if (name in S.settings.lists) { S.settings.lists[name] = !!v; save(); push(); } },
   open: url => { const u = safeHttps(url); if (u) shell.openExternal(u); },
   saveCsv: async text => {
     const r = await dialog.showSaveDialog(win, { defaultPath: 'sift-picks.csv', filters: [{ name: 'CSV', extensions: ['csv'] }] });
@@ -1359,7 +1120,7 @@ function showWindow() { if (!win) createWindow(); win.show(); win.focus(); }
 ipcMain.handle('state', e => (win && e.sender === win.webContents ? snapshot() : null));
 ipcMain.handle('call', async (e, name, args) => {
   if (!win || e.sender !== win.webContents || !Object.prototype.hasOwnProperty.call(actions, name) || !Array.isArray(args)) return null;
-  if (name !== 'want' && name !== 'logos') lastUser = Date.now();
+  if (name !== 'logos') lastUser = Date.now();
   return actions[name](...args);
 });
 
@@ -1370,24 +1131,24 @@ async function checkUpdate() {
     if (v) { rt.update = v; log('update ready', v); push(); if (!rt.active) setTimeout(restartForUpdate, 1500); }
   } catch (e) { log('update check failed', e.message); }
 }
-function restartForUpdate() { if (rt.active) return; quitting = true; saveNow(); saveSalesNow(); app.relaunch(); app.exit(0); }
+function restartForUpdate() { if (rt.active) return; quitting = true; saveNow(); app.relaunch(); app.exit(0); }
 
 app.on('second-instance', showWindow);
 // With the website on, closing the window only hides Sift to the tray so the website keeps working. Only Quit in the tray menu stops it.
 const keepForSite = () => S.settings.web && S.settings.web !== 'off';
-app.on('before-quit', () => { quitting = true; saveNow(); saveSalesNow(); tunnelStop(); if (site) site.stop(); });
+app.on('before-quit', () => { quitting = true; saveNow(); tunnelStop(); if (site) site.stop(); });
 app.on('window-all-closed', () => { if (quitting || (S.settings.everyHours <= 0 && !keepForSite())) app.quit(); });
 
 app.whenReady().then(async () => {
-  loadState(); loadSales();
+  loadState(); dropTicketMetric();
   const seal = s => testPlain() ? 'p:' + Buffer.from(s).toString('base64') : safeStorage.isEncryptionAvailable() ? 'e:' + safeStorage.encryptString(s).toString('base64') : null;
   const unseal = b => { try { return b.startsWith('p:') ? Buffer.from(b.slice(2), 'base64').toString() : safeStorage.decryptString(Buffer.from(b.slice(2), 'base64')); } catch { return null; } };
-  site = WEB.create({ file: path.join(app.getPath('userData'), 'web.json'), getData: webData, getPicks: webPicks, getByIds: webByIds, getSales: webSales, getLogos: () => logosReady, log, seal, unseal, onFlag: async (who, id) => { actions.wrongUrl(id); } });
+  site = WEB.create({ file: path.join(app.getPath('userData'), 'web.json'), getData: webData, getPicks: webPicks, getByIds: webByIds, getLogos: () => logosReady, log, seal, unseal, onFlag: async (who, id) => { actions.wrongUrl(id); } });
   webApply();
   for (const k of Object.keys(PART)) ses(k);
   if (process.env.SIFT_TEST_COOKIES) {
-    for (const [which, name] of [['dataiq', 'sess'], ['tm', 'tm'], ['sos', 'sos']]) {
-      const origin = which === 'dataiq' ? src.ORIGIN.dataiq : which === 'sos' ? SOS : src.ORIGIN.tm;
+    for (const [which, name] of [['dataiq', 'sess'], ['sos', 'sos']]) {
+      const origin = which === 'dataiq' ? src.ORIGIN.dataiq : SOS;
       await ses(which).cookies.set({ url: origin, name, value: '1', ...(which === 'sos' ? { domain: '.showsonsale.com' } : {}), expirationDate: Date.now() / 1000 + 3600 });
     }
   }
@@ -1395,7 +1156,6 @@ app.whenReady().then(async () => {
   createWindow();
   try { tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'icon.png')).resize({ width: 16, height: 16 })); tray.setToolTip('Sift'); tray.on('click', showWindow); tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Open Sift', click: showWindow }, { label: 'Scan now', click: () => scan(true) }, { type: 'separator' }, { label: 'Quit', click: () => { quitting = true; app.quit(); } }])); } catch { /* no tray here */ }
   src.dataiqSignedIn(ses('dataiq')).then(async ok => { if (!ok && await autoSignIn('dataiq')) return; account('dataiq', ok ? 'ok' : 'out'); });
-  checkTm();
   checkSos();
   setInterval(onsaleTick, 60e3); setTimeout(onsaleTick, 9000);
   setInterval(() => hostPush(false).catch(() => {}), 60e3); setInterval(() => hostFlags().catch(() => {}), 120e3); setTimeout(() => hostPush(false).catch(() => {}), 25000);

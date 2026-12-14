@@ -1,5 +1,5 @@
 {
- "version": "1.0.53",
+ "version": "1.0.54",
  "files": [
   {
    "path": "ai.js",
@@ -15,15 +15,15 @@
   },
   {
    "path": "lib.js",
-   "sha256": "d2c4ad77cebf88e2e13b67bafae090f0a35b1a55b6fef1c0c6be8428144e922d"
+   "sha256": "68a84b31594b132d57517a8f1d53fa61bd306b0ccde3020f50218ff6b64c2441"
   },
   {
    "path": "main.js",
-   "sha256": "cbd1aa48031ac661a2a01fd1ecb3ccf8ff994f09cdd57dfa6211f540959dde0b"
+   "sha256": "ffefa37eb9d0ee0398d680ae34d41062fd351ad193df95a7534019ad2432d82b"
   },
   {
    "path": "package.json",
-   "sha256": "559792896b01a3f835f63ba28efe5800b4369342529c7ce3fe5df22fca56861a"
+   "sha256": "329449a6e460dd5f256b673a165b6fefb42da754d82de780d37194edf550aafe"
   },
   {
    "path": "preload.js",
@@ -35,11 +35,7 @@
   },
   {
    "path": "sources.js",
-   "sha256": "3cf5af4612eb839251fc460cc4b7612537694f51080f44736393a9d3a6a0f2b4"
-  },
-  {
-   "path": "tm.js",
-   "sha256": "2cf5b058344f373e668cdfc5a7a3d0e81d96bf74e869038f58d9a7d1af1846c5"
+   "sha256": "79cd11d907292391b493518d8488e1cae2af68019824e81667f00c061c02cdaa"
   },
   {
    "path": "tmapi.js",
@@ -51,7 +47,7 @@
   },
   {
    "path": "web.js",
-   "sha256": "4f00c24cabf754d0775af1e56d6d3c2b795649d07440d7a637a4db6b116c4a56"
+   "sha256": "75e919bdeda2ddaa3936e0c08e239a0895b73df2c29cfc0c4c37935f85920593"
   },
   {
    "path": "ui/index.html",
@@ -63,11 +59,11 @@
   },
   {
    "path": "ui/ui.js",
-   "sha256": "3e54f19dcd3f9bb6293ec9829773e098f444171e9557782bb809df9ea6e0b931"
+   "sha256": "3b04f237742b945ef12bb3d7248f9616ec4b693110a31e201d073d7271c6461a"
   },
   {
    "path": "web/app.js",
-   "sha256": "cf83adf5b1ed7729bcd53941f00b125fa0a15c73763c1b10c8dbe182f1586764"
+   "sha256": "955f20fc193f9da4b25ded0e4fa4a9c0f484aeb9dbb6f3e8d04fcce0d719c50c"
   },
   {
    "path": "web/index.html",
@@ -83,7 +79,7 @@
   },
   {
    "path": "host/main.js",
-   "sha256": "21bbb1f192cbd6eb806593fbd26a607d0d62cce9bcfbfa8f6b301fc1cbaae52c"
+   "sha256": "ea592f3271e272647d1953d07fe0e4b37924d573eaca9767c0d32c1870cdbc7f"
   },
   {
    "path": "host/server.js",

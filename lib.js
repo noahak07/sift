@@ -4,7 +4,7 @@
 
 const SITES = ['Ticketmaster', 'AXS', 'SeatGeek', 'Dice', 'AdmitOne', 'TicketWeb', 'Etix', 'Eventim', 'See Tickets', 'Tixr', 'Eventbrite', 'Universe', 'Other', 'Unknown'];
 
-// AXS venues seen on TicketMetric's AXS lists. Used only as a "likely" guess; the list grows with each run.
+// AXS venues seen on AXS lists in the past. Used only as a "likely" guess; the list grows with each run.
 const SEED_AXS = [
   'red rocks|morrison', 't mobile arena|las vegas', 'pechanga arena|san diego', 'kfc yum center|louisville',
   'showbox sodo|seattle', 'union transfer|philadelphia', 'ogden theater|denver', 'truman|kansas city',
@@ -91,7 +91,7 @@ function venueSiteGuess(e, venueSites) {
   return null;
 }
 
-// events: DataIQ rows as objects. known: confirmed {name,venue,city,day,site,url,sale} from TicketMetric.
+// events: DataIQ rows as objects. known: confirmed {name,venue,city,day,site,url,sale} from saved links.
 function tagSites(events, known, venueSites) {
   const byDay = new Map();
   for (const k of known) { if (!byDay.has(k.day)) byDay.set(k.day, []); byDay.get(k.day).push(k); }
@@ -251,7 +251,7 @@ function analyzeSections(viv) {
   };
 }
 
-// Section numbers are the common key between Vivid ("Upper Level 236"), DataIQ ("236") and TicketMetric ("236").
+// Section numbers are the common key between Vivid ("Upper Level 236") and DataIQ ("236").
 function secKey(name) {
   const n = String(name || '').match(/\d+[a-z]?\b/i);
   return n && !/floor|pit/i.test(name) ? n[0].toLowerCase() : norm(name);
@@ -263,17 +263,6 @@ function payUpTo(typical, soldAvg, settings, side) {
   let resale = typical == null ? soldAvg : soldAvg == null ? typical : Math.min(typical, soldAvg);
   if (side) resale *= 0.8;
   return { resale, max: resale * (1 - (settings.cushion ?? 10) / 100)  };
-}
-
-function summarizeSales(sales) {
-  const bySec = new Map();
-  for (const s of sales) {
-    const k = secKey(s.section);
-    if (!bySec.has(k)) bySec.set(k, { prices: [], qty: 0 });
-    const b = bySec.get(k); b.qty += s.qty; for (let i = 0; i < Math.min(s.qty, 12); i++) b.prices.push(s.price);
-  }
-  for (const b of bySec.values()) { b.median = median(b.prices); b.low = Math.min(...b.prices); b.high = Math.max(...b.prices); delete b.prices; }
-  return bySec;
 }
 
 // The list of shows to show, after every filter. Used by the window and by the scan (to choose what to check closely).
@@ -323,6 +312,6 @@ function searchUrl(e) {
 
 // The group a show is filed under. Until a real ticket page has been found it sits in Other; once found it moves to its own group.
 const catOf = e => e.url && !e.urlFallback && e.site && e.site !== 'Unknown' ? e.site : 'Other';
-const api = { inNA, catOf, siteFromUrl, pickStats, searchUrl, pickList, SITES, SEED_AXS, norm, artistKey, overlap, isParking, isSports, dayOf, siteName, sameEvent, venueKey, tagSites, artistStats, scoreEvent, scoreUpcoming, analyzeSections, secKey, payUpTo, summarizeSales, median, zoneRank };
+const api = { inNA, catOf, siteFromUrl, pickStats, searchUrl, pickList, SITES, SEED_AXS, norm, artistKey, overlap, isParking, isSports, dayOf, siteName, sameEvent, venueKey, tagSites, artistStats, scoreEvent, scoreUpcoming, analyzeSections, secKey, payUpTo, median, zoneRank };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Lib = api;
 })(typeof self !== 'undefined' ? self : this);

@@ -25,7 +25,7 @@ const api = async (path, body) => {
 };
 
 const st = { page: { rows: [], total: 0, base: 0, counts: {}, stats: {}, loading: false, err: '' }, known: {}, savedRows: [], me: null, office: { name: '', hidden: { shows: {}, artists: {} }, saved: {} }, data: null, logos: {}, sales: {}, asked: new Set(), users: [], offices: [], offInfo: [], showPw: false, msg: '', timer: null };
-const ui = { tab: 'picks', site: 'All', country: 'na', showHidden: false, flagged: {}, q: '', sort: 'score', gmin: 0, smin: 0, sdays: 's7', limit: 40, salesF: {}, salesOpen: {} };
+const ui = { tab: 'picks', site: 'All', country: 'na', showHidden: false, flagged: {}, q: '', sort: 'score', gmin: 0, smin: 0, sdays: 's7', limit: 40 };
 const oh = () => st.office.hidden;
 
 /* ---------- cards (same markup as the app) ---------- */
@@ -42,24 +42,7 @@ function siteButtons(e) {
   if (link) out.push(logoBtn(site || 'Ticket page', link, 'Open the ' + (site || 'ticket') + ' page'));
   else out.push(logoBtn(site || 'Web', L.searchUrl(e), 'Search for this show on ' + (site || 'Google') + ' (exact page not found yet)', true));
   if (e.vsId) out.push(logoBtn('Vivid', 'https://www.vividseats.com/tickets/production/' + encodeURIComponent(e.vsId), e.vsHow === 'ai' ? 'Open on Vivid Seats (found by the AI helper)' : 'Open on Vivid Seats'));
-  if (e.site === 'SeatGeek' && https(e.sg)) out.push(logoBtn('SeatGeek', e.sg, 'Open on SeatGeek'));
   return out.join('');
-}
-const salesMatch = (s, f) => (!f.section || String(s.section || '').toLowerCase().includes(f.section.toLowerCase().trim())) && (!f.row || String(s.row || '').toLowerCase().includes(f.row.toLowerCase().trim())) && (!f.qty || String(s.qty) === f.qty);
-const salesBody = (all, f) => { const rows = all.filter(s => salesMatch(s, f)); return { rows, html: rows.map(s => `<tr><td>${esc(s.date)}</td><td>${esc(s.section)}</td><td>${esc(s.row)}</td><td>${esc(s.qty)}</td><td>${usd(s.price)}</td></tr>`).join('') || '<tr><td colspan="5" class="hint">No sales match.</td></tr>' }; };
-const salesCount = (rows, all, d) => `${num(rows.length)} of ${num(all.length)}${d.total > all.length ? ' (newest ' + num(all.length) + ' of ' + num(d.total) + ')' : ''}`;
-const salesIsOpen = id => ui.salesOpen[id] !== false;
-function salesPanel(e) {
-  const d = st.sales[e.id];
-  if (!d || !salesIsOpen(e.id)) return '';
-  if (!d.sales || !d.sales.length) return d.note ? `<div class="salesbox empty"><div class="sbhead"><b>Individual sales</b></div><span class="hint">TicketMetric: ${esc(d.note)}.</span></div>` : '';
-  const f = ui.salesF[e.id] || {}, all = d.sales, b = salesBody(all, f);
-  const qtys = [...new Set(all.map(s => String(s.qty)))].sort((x, y) => x - y), active = f.section || f.row || f.qty;
-  return `<div class="salesbox">
-    <div class="sbhead"><b>Individual sales</b> <span class="hint" data-sc>${salesCount(b.rows, all, d)}</span></div>
-    <div class="sbfilter"><input type="search" data-sf="section" placeholder="Section" value="${esc(f.section || '')}" autocomplete="off" spellcheck="false"><input type="search" data-sf="row" placeholder="Row" value="${esc(f.row || '')}" autocomplete="off" spellcheck="false"><select data-sf="qty"><option value="">Qty</option>${qtys.map(v => `<option value="${esc(v)}" ${v === (f.qty || '') ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>${active ? '<button data-act="clearSales" class="mini">Clear</button>' : ''}</div>
-    <div class="scroll"><table class="sales"><thead><tr><th>Date</th><th>Section</th><th>Row</th><th>Qty</th><th>Each</th></tr></thead><tbody>${b.html}</tbody></table></div>
-  </div>`;
 }
 function pickCard(e) {
   const [label, cls] = tier(e.score), why = [...(e.why || [])];
@@ -68,7 +51,7 @@ function pickCard(e) {
   return `<article class="card${e.hidden ? ' ishidden' : ''}" data-id="${esc(e.id)}">
     <div class="scorebox"><div class="ring ${cls}" style="--p:${+e.score || 0}"><span>${e.score}</span></div><span class="tier">${label}</span></div>
     <div class="body">
-      <div class="title">${esc(e.name)}${e.hidden ? '<span class="tag">Hidden</span>' : ''}<span class="tag site">${L.catOf(e) === 'Other' && e.site !== 'Other' && e.site !== 'Unknown' ? 'Other <small>(' + (e.siteHow === 'confirmed' ? 'TicketMetric says ' : 'maybe ') + esc(e.site) + ')</small>' : esc(L.catOf(e)) + (e.siteHow === 'ai' ? ' (AI found)' : e.siteHow === 'sos' ? ' (Shows On Sale)' : '')}</span><span class="tag">${esc(e.radar)}</span>${e.isNew ? '<span class="tag new">NEW</span>' : ''}${saved ? '<span class="tag warn">★ saved</span>' : ''}</div>
+      <div class="title">${esc(e.name)}${e.hidden ? '<span class="tag">Hidden</span>' : ''}<span class="tag site">${L.catOf(e) === 'Other' && e.site !== 'Other' && e.site !== 'Unknown' ? 'Other <small>(' + (e.siteHow === 'confirmed' ? 'confirmed as ' : 'maybe ') + esc(e.site) + ')</small>' : esc(L.catOf(e)) + (e.siteHow === 'ai' ? ' (AI found)' : e.siteHow === 'sos' ? ' (Shows On Sale)' : '')}</span><span class="tag">${esc(e.radar)}</span>${e.isNew ? '<span class="tag new">NEW</span>' : ''}${saved ? '<span class="tag warn">★ saved</span>' : ''}</div>
       <div class="meta">${esc(e.venue)} · ${esc(e.city)}${e.state ? ', ' + esc(e.state) : ''} · ${esc(fmtDay(e.day))} · in ${daysAway(e.day)} days${e.cap ? ' · holds ' + num(e.cap) : ''}</div>
       ${soldStrip(e)}
       <div class="stats">
@@ -79,7 +62,6 @@ function pickCard(e) {
       <div class="why">${esc(why.slice(0, 3).join(' · '))}</div>
       ${warn.length ? `<div class="watchout">Careful: ${esc(warn.join(' · '))}</div>` : ''}
     </div>
-    ${salesPanel(e)}
     <div class="side">
       ${pays.length ? `<div class="pay"><small>Pay up to</small>${pays.map(r => `<b>${usd(r.max)}</b> <small style="display:inline">${esc(r.n)}</small>`).join('<br>')}</div>` : '<div class="pay"><small>Open for exact prices</small></div>'}
       <div class="btns">${siteButtons(e)}</div>
@@ -156,15 +138,6 @@ function render() {
     setHtml(main, `<div class="hint" style="margin:4px 2px 10px">Saved and hidden for everyone in ${esc(st.office.name)}.</div><div class="group">Saved shows</div>${saved.length ? saved.map(pickCard).join('') : '<div class="empty">Press ☆ Save on a show to keep it here.</div>'}
       <div class="group">Hidden</div>${hid.length ? `<div class="card" style="display:block"><table>${hid.map(([t, k, v]) => `<tr><td>${t}</td><td>${esc(v.label || k)}</td><td class="hint">${v.by ? 'by ' + esc(v.by) : ''}</td><td><button data-act="unhide" data-type="${t}" data-key="${esc(k)}">Show again</button></td></tr>`).join('')}</table></div>` : '<div class="hint">Nothing hidden.</div>'}`);
   }
-  wantSales();
-}
-
-/* ---------- individual sales, fetched for the cards on screen ---------- */
-async function wantSales() {
-  const ids = [...document.querySelectorAll('#list article[data-id]')].map(x => x.dataset.id).filter(id => !st.asked.has(id)).slice(0, 40);
-  if (!ids.length) return;
-  ids.forEach(id => st.asked.add(id));
-  try { const r = await api('/api/sales?ids=' + ids.map(encodeURIComponent).join(',')); Object.assign(st.sales, r); for (const id of ids) if (!r[id]) st.sales[id] = st.sales[id] || null; if (Object.keys(r).length) { st.salesAt = Date.now(); render(); } } catch (x) { lost(x); }
 }
 
 /* ---------- people (master only) ---------- */
@@ -267,21 +240,10 @@ document.addEventListener('click', ev => {
     case 'hideShow': if (e) return officeCall('/api/office/hide', { type: 'show', key: e.id, label: e.name }); return;
     case 'hideArtist': if (e) return officeCall('/api/office/hide', { type: 'artist', key: e.ak || L.artistKey(e.name), label: e.name }); return;
     case 'unhide': return officeCall('/api/office/unhide', { type: t.dataset.type, key: t.dataset.key });
-    case 'clearSales': if (id) { delete ui.salesF[id]; return render(); } return;
   }
-});
-document.addEventListener('input', ev => {
-  const t = ev.target;
-  if (!t.hasAttribute || !t.hasAttribute('data-sf') || t.tagName !== 'INPUT') return;
-  const id = t.closest('[data-id]').dataset.id, d = st.sales[id]; if (!d) return;
-  ui.salesF[id] = { ...(ui.salesF[id] || {}), [t.dataset.sf]: t.value };
-  const b = salesBody(d.sales, ui.salesF[id]), box = t.closest('.salesbox'); box.querySelector('tbody').innerHTML = b.html; box.querySelector('[data-sc]').textContent = salesCount(b.rows, d.sales, d);
-  const f = ui.salesF[id], has = f.section || f.row || f.qty, row = box.querySelector('.sbfilter'), btn = row.querySelector('[data-act=clearSales]');
-  if (has && !btn) row.insertAdjacentHTML('beforeend', '<button data-act="clearSales" class="mini">Clear</button>'); else if (!has && btn) btn.remove();
 });
 document.addEventListener('change', ev => {
   const t = ev.target;
-  if (t.hasAttribute && t.hasAttribute('data-sf') && t.tagName === 'SELECT') { const id = t.closest('[data-id]').dataset.id; ui.salesF[id] = { ...(ui.salesF[id] || {}), [t.dataset.sf]: t.value }; return render(); }
   if (t.id === 'sort') { ui.sort = t.value; render(); if (ui.tab === 'picks') loadPicks(true); }
 });
 let qTimer = null;

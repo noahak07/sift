@@ -46,9 +46,9 @@ const seal = s => { if (!KEY) return null; const iv = crypto.randomBytes(12), c 
 const unseal = b => { try { if (!KEY || !b || !b.startsWith('a:')) return null; const raw = Buffer.from(b.slice(2), 'base64'), d = crypto.createDecipheriv('aes-256-gcm', KEY, raw.subarray(0, 12)); d.setAuthTag(raw.subarray(12, 28)); return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString('utf8'); } catch { return null; } };
 
 /* ----- the latest scan, as sent by Sift ----- */
-let snap = { updated: 0, onsaleAt: 0, events: [], onsale: [], sales: {}, logos: {}, stats: {}, minDays: 0, min7: 0, naOnly: true, pushedAt: 0 }, byId = new Map(), packed = null;
+let snap = { updated: 0, onsaleAt: 0, events: [], onsale: [], logos: {}, stats: {}, minDays: 0, min7: 0, naOnly: true, pushedAt: 0 }, byId = new Map(), packed = null;
 function setSnap(s) {
-  snap = { updated: +s.updated || 0, onsaleAt: +s.onsaleAt || 0, events: Array.isArray(s.events) ? s.events : [], onsale: Array.isArray(s.onsale) ? s.onsale : [], sales: s.sales && typeof s.sales === 'object' ? s.sales : {},
+  snap = { updated: +s.updated || 0, onsaleAt: +s.onsaleAt || 0, events: Array.isArray(s.events) ? s.events : [], onsale: Array.isArray(s.onsale) ? s.onsale : [],
     logos: s.logos && typeof s.logos === 'object' ? s.logos : {}, stats: s.stats || {}, minDays: +s.minDays || 0, min7: +s.min7 || 0, naOnly: s.naOnly !== false, pushedAt: +s.pushedAt || Date.now() };
   byId = new Map(snap.events.map(e => [e.id, e])); packed = null;
 }
@@ -101,7 +101,6 @@ function getPicks(o) {
   return { rows: sorted.slice(o.offset, o.offset + 40).map(o.showHidden ? mark : e => e), total: sorted.length, base: B.base.length, counts: B.counts, stats: B.stats, minDays: snap.minDays, min7: snap.min7 };
 }
 const getByIds = ids => ids.map(i => byId.get(i)).filter(Boolean).slice(0, 100);
-const getSales = ids => { const out = {}; for (const id of ids) if (snap.sales[id]) out[id] = snap.sales[id]; return out; };
 let site;
 const VER = (() => { try { return require('../package.json').version; } catch { return ''; } })();
 const getData = () => packed || (packed = site.pack({ updated: snap.updated, onsaleAt: snap.onsaleAt, onsale: snap.onsale, pushedAt: snap.pushedAt }));
@@ -137,14 +136,14 @@ async function route(req, res, p, h) {
     const s = JSON.parse(raw.toString('utf8')); if (!Array.isArray(s.events)) throw new Error('no events');
     s.pushedAt = Date.now(); setSnap(s);
     pending = { ...s, pushedAt: snap.pushedAt }; saveSoon();
-    log('scan received:', snap.events.length, 'shows,', Object.keys(snap.sales).length, 'with sales');
+    log('scan received:', snap.events.length, 'shows');
     h.json(res, 200, { ok: 1, shows: snap.events.length });
   } catch (e) { log('push rejected:', e.message); h.json(res, 400, { error: 'Could not read that.' }); }
   return true;
 }
 
 (async () => {
-  site = WEB.create({ file: '', persist, route, trustProxy: true, getStamp: () => ({ pushedAt: snap.pushedAt, ver: VER }), onFlag, getData, getPicks, getByIds, getSales, getLogos: async () => snap.logos, log, seal, unseal });
+  site = WEB.create({ file: '', persist, route, trustProxy: true, getStamp: () => ({ pushedAt: snap.pushedAt, ver: VER }), onFlag, getData, getPicks, getByIds, getLogos: async () => snap.logos, log, seal, unseal });
   await site.init(); await loadSnap().catch(e => log('no saved scan yet:', e.message)); await loadFlags();
   const mu = E.SIFT_MASTER_USER, mp = E.SIFT_MASTER_PASS;
   if (mu && mp) { if (!site.hasMaster() || !(await site.verify(mu, mp))) log('master login:', await site.setMaster(mu, mp)); }

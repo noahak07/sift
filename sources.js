@@ -1,6 +1,6 @@
 'use strict';
 // Reads DataIQ and Vivid straight from the app's own network connection (no window needed).
-const ORIGIN = { dataiq: 'https://dataiq-mirror.vercel.app', tm: 'https://app.ticketmetric.io', vivid: 'https://www.vividseats.com' };
+const ORIGIN = { dataiq: 'https://dataiq-mirror.vercel.app', vivid: 'https://www.vividseats.com' };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 async function api(ses, url, init) {

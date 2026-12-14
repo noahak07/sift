@@ -16,7 +16,7 @@ const DAY = 864e5;
 const ASSETS = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/style.css': ['style.css', 'text/css; charset=utf-8'], '/ui.css': ['ui.css', 'text/css; charset=utf-8'], '/lib.js': ['lib.js', 'text/javascript; charset=utf-8'] };
 const FILES = { 'index.html': 'web/index.html', 'app.js': 'web/app.js', 'style.css': 'web/style.css', 'ui.css': ['web/ui.css', 'ui/ui.css'], 'lib.js': 'lib.js' }; // the hosted copy only downloads web/, so ui.css is also kept in web/
 
-function create({ file, persist = null, route = null, trustProxy = false, getStamp = () => ({}), onFlag = async () => {}, getData, getPicks = () => ({ rows: [], total: 0, base: 0, counts: {}, stats: {} }), getByIds = () => [], getSales = () => ({}), getLogos = async () => ({}), log = () => {}, seal = () => null, unseal = () => null }) {
+function create({ file, persist = null, route = null, trustProxy = false, getStamp = () => ({}), onFlag = async () => {}, getData, getPicks = () => ({ rows: [], total: 0, base: 0, counts: {}, stats: {} }), getByIds = () => [], getLogos = async () => ({}), log = () => {}, seal = () => null, unseal = () => null }) {
   let store = { users: {}, offices: {} };
   const kicked = new Map();     // sha256(token) -> when. Browsers that were signed out because the same login was used somewhere else.
   const sessions = new Map();   // sha256(token) -> { user, exp }. Only hashes are kept, so a copy of the file cannot be used to sign in.
@@ -209,12 +209,6 @@ function create({ file, persist = null, route = null, trustProxy = false, getSta
       saveStore(); return json(res, 200, officeView(o));
     }
     if (req.method === 'GET' && p === '/api/logos') { const l = await getLogos().catch(() => ({})); return json(res, 200, l || {}); }
-    if (req.method === 'GET' && p === '/api/sales') {
-      const ids = String(url.searchParams.get('ids') || '').split(',').map(x => x.slice(0, 300)).filter(Boolean).slice(0, 40), mine = shown.get(me.token) || new Set();
-      const okIds = ids.filter(i => mine.has(i));
-      if (!count(me, 'sales', okIds.length || 1)) return json(res, 429, { error: 'Too many requests. Slow down and try again later.' }, { 'Retry-After': '300' });
-      return json(res, 200, getSales(okIds));
-    }
     if (post && p === '/api/password') {
       if (me.role !== 'master') return json(res, 403, { error: 'Only the master can change passwords. Ask them to reset it for you.' });
       if (!goodPass(body.pass)) return json(res, 400, { error: 'The new password needs at least 8 characters.' });
