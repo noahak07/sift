@@ -243,7 +243,6 @@ function settingsHtml() {
     <h3>Your numbers</h3>
     ${num_('cushion', 'Safety cushion %', 'Room for prices to slip')}
     <h3>What counts as a pick</h3>
-    ${num_('min7', 'At least this many sold in 7 days')}${num_('minDays', 'Show is at least this many days away')}${num_('bigName', 'Call an act a big name after this many resales', 'Only used for the Big name tag')}
     ${chk('naOnly', 'Only show shows in the US and Canada', 'On by default. Turn it off to also see shows in other countries. Shows with no state listed count as outside.')}
     <h3>How much each scan checks closely</h3>
     ${num_('deepCount', 'Shows checked on Vivid', '0 = every show')}${num_('autoPull', 'Fresh DataIQ section pulls', 'About a minute each and uses your DataIQ allowance. 0 = every show')}
