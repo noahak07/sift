@@ -1046,7 +1046,7 @@ const actions = {
     try { const c = readCreds(); c.tmapi = { u: 'API key', p: key }; writeCreds(c); } catch (e) { return e.message; }
     savedCache = null; tmPause = 0; push(); return 'ok';
   },
-  forgetTmKey: () => { try { const c = readCreds(); delete c.tmapi; writeCreds(c); } catch { /* nothing saved */ } savedCache = null; push(); },
+  forgetTmKey: () => { return; try { const c = readCreds(); delete c.tmapi; writeCreds(c); } catch { /* nothing saved */ } savedCache = null; push(); },
   forgetAiKey: () => { try { const c = readCreds(); delete c.anthropic; writeCreds(c); } catch { /* nothing saved */ } savedCache = null; push(); },
   scan: () => { scan(false); },
   stop: () => { run.stop = true; prog('Stopping…'); },
@@ -1073,11 +1073,12 @@ const actions = {
     if (which !== 'dataiq' && which !== 'sos' && which !== 'host') return 'bad';
     user = String(user || '').trim(); pass = String(pass || '');
     if (which === 'host' && !/^https:\/\/[a-z0-9.-]+(:\d+)?\/?$/i.test(user) && !(process.env.SIFT_TEST && /^http:\/\/(127\.0\.0\.1|localhost):\d+\/?$/.test(user))) return 'The server address looks like https://sift-abc1.onrender.com';
+    if (!user && which !== 'host') { try { user = String((readCreds()[which] || {}).u || ''); } catch { /* none saved */ } }
     if (!user || !pass || user.length > 200 || pass.length > 500) return 'Type both the username and the password.';
     try { const c = readCreds(); c[which] = { u: user, p: pass }; writeCreds(c); } catch (e) { return e.message; }
     push(); return 'ok';
   },
-  forgetLogin: which => { try { const c = readCreds(); delete c[which]; writeCreds(c); } catch { /* nothing saved */ } if (which === 'host') { host.state = 'off'; host.sig = ''; host.last = 0; } push(); },
+  forgetLogin: which => { if (which === 'dataiq' || which === 'sos') return; try { const c = readCreds(); delete c[which]; writeCreds(c); } catch { /* nothing saved */ } if (which === 'host') { host.state = 'off'; host.sig = ''; host.last = 0; } push(); },
   hostNow: async () => { host.last = 0; await hostPush(true); push(); },
   refreshOnsale: () => { readSos(true); },
   signout: async which => {
