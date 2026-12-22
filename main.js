@@ -6,7 +6,7 @@ const fs = require('fs');
 const zlib = require('zlib');
 const L = require('./lib.js');
 const src = require('./sources.js');
-const { unpackCrx, crxUrl, niceName, ID_RE } = require('./crx.js');
+const { unpackCrx, crxUrl, niceName, storeId, ID_RE } = require('./crx.js');
 const updater = require('./update.js');
 const AI = require('./ai.js');
 const WEB = require('./web.js');
@@ -202,9 +202,14 @@ async function addFromStore(id) {
   S.extensions.push(x); save(); push();
   return x;
 }
+// Adds an extension and says in words what happened.
+async function addByStore(id) {
+  try { const x = await addFromStore(id); return x.error ? 'Added, but it could not load: ' + x.error.slice(0, 80) : 'Added ' + (x.name || 'the extension') + ' ✓. Close and reopen any DataIQ or Shows On Sale window that is already open.'; }
+  catch (err) { log('store add', id, err.message); return 'Could not add it: ' + String(err.message || err).slice(0, 120); }
+}
 function openStore() {
   if (storeWin && !storeWin.isDestroyed()) { storeWin.show(); storeWin.focus(); return; }
-  const w = storeWin = new BrowserWindow({ width: 1200, height: 860, parent: win || undefined, title: 'Chrome Web Store (press Add to Sift on an extension)', autoHideMenuBar: true, webPreferences: { partition: 'persist:extstore', sandbox: true, contextIsolation: true } });
+  const w = storeWin = new BrowserWindow({ width: 1200, height: 860, parent: win || undefined, title: 'Chrome Web Store (press Add to Sift on an extension)', autoHideMenuBar: false, webPreferences: { partition: 'persist:extstore', sandbox: true, contextIsolation: true } });
   w.webContents.setUserAgent(UA);
   w.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) w.loadURL(url).catch(() => {}); return { action: 'deny' }; });
   w.on('closed', () => { storeWin = null; });
@@ -215,15 +220,22 @@ function openStore() {
     b.onclick = () => { const id = idNow(); if (!id || busy) return; busy = true; b.textContent = 'Adding…'; console.log('@@sift-add:' + id); };
     window.__siftDone = t => { busy = false; label = t; b.textContent = t; setTimeout(() => { label = 'Add to Sift'; }, 6000); };
     setInterval(() => { const on = !!idNow(); b.style.display = on ? 'block' : 'none'; if (on && !busy) b.textContent = label; }, 500); })();`;
-  w.webContents.on('did-finish-load', () => { w.webContents.executeJavaScript(BTN).catch(() => {}); });
-  w.webContents.on('console-message', async (e, level, message) => {
+  const inject = () => { if (!w.isDestroyed()) w.webContents.executeJavaScript(BTN).catch(() => {}); };
+  for (const ev of ['dom-ready', 'did-finish-load', 'did-navigate-in-page']) w.webContents.on(ev, inject);
+  const add = async id => {
+    const text = await addByStore(id);
+    if (!w.isDestroyed()) { w.webContents.executeJavaScript('window.__siftDone && window.__siftDone(' + JSON.stringify(text) + ')').catch(() => {}); dialog.showMessageBox(w, { type: 'info', message: text }).catch(() => {}); }
+  };
+  w.webContents.on('console-message', (e, level, message) => {
     const m = typeof e.message === 'string' ? e.message : message;
-    const k = /^@@sift-add:([a-p]{32})$/.exec(String(m || '')); if (!k || w.isDestroyed()) return;
-    let text;
-    try { const x = await addFromStore(k[1]); text = x.error ? 'Added, but it could not load: ' + x.error.slice(0, 80) : 'Added ' + (x.name || 'extension') + ' ✓'; }
-    catch (err) { log('store add', k[1], err.message); text = 'Could not add: ' + String(err.message || err).slice(0, 90); }
-    if (!w.isDestroyed()) w.webContents.executeJavaScript('window.__siftDone && window.__siftDone(' + JSON.stringify(text) + ')').catch(() => {});
+    const k = /^@@sift-add:([a-p]{32})$/.exec(String(m || '')); if (k && !w.isDestroyed()) add(k[1]);
   });
+  // The same thing from the window's own menu, in case the store page hides the blue button.
+  w.setMenu(Menu.buildFromTemplate([
+    { label: 'Add this extension to Sift', accelerator: 'CmdOrCtrl+Shift+A', click: () => { const id = storeId(w.webContents.getURL()); if (id) add(id); else dialog.showMessageBox(w, { type: 'info', message: 'Open an extension\'s page in the store first, then choose this again.' }).catch(() => {}); } },
+    { label: 'Store home', click: () => w.loadURL('https://chromewebstore.google.com/').catch(() => {}) },
+    { label: 'Back', click: () => { if (w.webContents.navigationHistory.canGoBack()) w.webContents.navigationHistory.goBack(); } }
+  ]));
   w.loadURL('https://chromewebstore.google.com/').catch(() => {});
 }
 async function removeExt(p) {
@@ -1125,6 +1137,7 @@ const actions = {
   extOptions: async (p, which) => { try { extOptions(p, which); } catch (e) { dialog.showMessageBox(win || undefined, { type: 'info', message: e.message }); } },
   removeExtension: p => removeExt(p),
   openStore: () => openStore(),
+  addFromLink: async link => { const id = storeId(link); return id ? addByStore(id) : 'That is not a Chrome Web Store link. Open the extension in the store and copy the address.'; },
   hideArtist: (key, label) => { S.hiddenArtists[String(key)] = String(label).slice(0, 200); save(); push(); },
   unhide: (type, key) => { delete (type === 'artist' ? S.hiddenArtists : S.hiddenShows)[String(key)]; save(); push(); },
   setFace: (id, v) => { v = Number(v); v > 0 ? S.faces[String(id)] = v : delete S.faces[String(id)]; save(); push(); },
