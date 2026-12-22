@@ -278,6 +278,7 @@ function render() {
   if (!S) return;
   const rt = S.runtime, set = S.settings;
   // header
+  { const n = rt.updateNote || '', r = $('#refresh'); r.textContent = /^Checking/.test(n) ? 'Checking…' : /Restarting/.test(n) ? 'Restarting…' : /^You have/.test(n) && ui.refreshed ? 'Up to date ✓' : rt.update ? 'Update ready' : 'Update'; r.disabled = /^Checking/.test(n); r.title = n || 'Look for a newer Sift now and install it'; }
   $('#scan').textContent = rt.active ? 'Stop' : 'Scan';
   $('#scan').classList.toggle('stop', rt.active);
   $('#scan').dataset.act = rt.active ? 'stop' : 'scan';
@@ -363,6 +364,7 @@ document.addEventListener('click', async e => {
   const ev = id ? S.events.find(x => x.id === id) : null;
   switch (act) {
     case 'scan': case 'stop': case 'refreshOnsale': return call(act);
+    case 'refreshApp': ui.refreshed = true; setTimeout(() => { ui.refreshed = false; render(); }, 8000); return call('checkUpdate');
     case 'settings': ui.settings = true; paintSettings(); return render();
     case 'closeSettings': ui.settings = false; return render();
     case 'exportLinks': return call('exportLinks');

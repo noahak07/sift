@@ -1068,7 +1068,7 @@ const actions = {
     rt.updateNote = 'Checking…'; push();
     try {
       const v = await updater.check(VERSION, app.getPath('userData'), process.env.SIFT_UPDATE_URL || undefined);
-      if (v) { rt.update = v; rt.updateNote = 'Version ' + v + ' downloaded. Restarting soon.'; push(); if (!rt.active) setTimeout(restartForUpdate, 1500); }
+      if (v) { rt.update = v; rt.updateNote = 'Version ' + v + (rt.active ? ' downloaded. It installs when the scan ends.' : ' downloaded. Restarting soon.'); push(); if (!rt.active) setTimeout(restartForUpdate, 1500); }
       else rt.updateNote = 'You have the newest version (' + VERSION + ').';
     } catch (e) { log('update check failed', e.message); rt.updateNote = 'Could not check: ' + e.message; }
     push();
