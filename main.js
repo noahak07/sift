@@ -6,7 +6,7 @@ const fs = require('fs');
 const zlib = require('zlib');
 const L = require('./lib.js');
 const src = require('./sources.js');
-const { unpackCrx, crxUrl, niceName, storeId, ID_RE } = require('./crx.js');
+const { unpackCrx, crxUrl, niceName, storeId, isCaptchaSolver, ID_RE } = require('./crx.js');
 const updater = require('./update.js');
 const AI = require('./ai.js');
 const WEB = require('./web.js');
@@ -197,6 +197,8 @@ async function addFromStore(id) {
   const buf = Buffer.from(await r.arrayBuffer());
   if (buf.length > 150e6) throw new Error('The extension is too big.');
   unpackCrx(buf, dest);
+  try { if (isCaptchaSolver(dest, JSON.parse(fs.readFileSync(path.join(dest, 'manifest.json'), 'utf8')))) { fs.rmSync(dest, { recursive: true, force: true }); throw new Error('Sift does not install CAPTCHA-solving extensions.'); } }
+  catch (e) { if (/CAPTCHA-solving/.test(e.message)) throw e; }
   S.extensions = S.extensions || [];
   const x = await loadExt(dest);
   S.extensions.push(x); save(); push();
@@ -245,7 +247,21 @@ async function removeExt(p) {
   if (path.dirname(path.resolve(p)) === path.resolve(extDir())) { try { fs.rmSync(p, { recursive: true, force: true }); } catch { /* in use */ } }
   save(); push();
 }
-async function loadAllExt() { for (const x of S.extensions || []) Object.assign(x, await loadExt(x.path)); pushRt(); }
+async function loadAllExt() {
+  // Extensions that solve CAPTCHAs are never loaded. Any that Sift itself downloaded earlier are deleted.
+  const keep = [];
+  for (const x of S.extensions || []) {
+    let bad = false;
+    try { bad = isCaptchaSolver(x.path, JSON.parse(fs.readFileSync(path.join(x.path, 'manifest.json'), 'utf8'))); } catch { /* missing folder: loadExt reports it */ }
+    if (bad) { if (path.dirname(path.resolve(x.path)) === path.resolve(extDir())) { try { fs.rmSync(x.path, { recursive: true, force: true }); } catch { /* ignore */ } } log('extension blocked (CAPTCHA solver)', x.path); continue; }
+    keep.push(x);
+  }
+  S.extensions = keep;
+  try { for (const n of fs.readdirSync(extDir())) { const d = path.join(extDir(), n); if (keep.some(x => x.path === d)) continue; let bad = false; try { bad = isCaptchaSolver(d, JSON.parse(fs.readFileSync(path.join(d, 'manifest.json'), 'utf8'))); } catch { /* not an extension */ } if (bad) { fs.rmSync(d, { recursive: true, force: true }); log('extension blocked (CAPTCHA solver)', d); } } } catch { /* no folder yet */ }
+  save();
+  for (const x of S.extensions) Object.assign(x, await loadExt(x.path));
+  pushRt();
+}
 
 /* ---------- sessions and windows ---------- */
 const SOS = 'https://app.showsonsale.com';

@@ -1,5 +1,5 @@
 {
- "version": "1.0.62",
+ "version": "1.0.63",
  "files": [
   {
    "path": "ai.js",
@@ -7,7 +7,7 @@
   },
   {
    "path": "crx.js",
-   "sha256": "0c981922e0e33b069ed0492dc4fa900868d05e64c3097c498b668affcfb4d983"
+   "sha256": "d7bcbefd1c924dced957600763083c5d52158dc08d60050c402bd7a33757b2d2"
   },
   {
    "path": "icon.ico",
@@ -23,11 +23,11 @@
   },
   {
    "path": "main.js",
-   "sha256": "39c022c4afea7bb9135dea7e3e5cb76687e881da6427c395e74cf8110b187980"
+   "sha256": "0ff40478d4cafd5b99c39ca91f9df72ca711cdfc9755343f05e24ae7aa7eaecd"
   },
   {
    "path": "package.json",
-   "sha256": "e60c36177add6378ea6cf4c8fd09fc90b3b96f26aa187a57d3aa7fedb0a62383"
+   "sha256": "fa10b35d9fd4de112f538ee4032b65a3293afa92cdf1703ad3bcabb80f1140b8"
   },
   {
    "path": "preload.js",

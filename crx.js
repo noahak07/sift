@@ -72,4 +72,12 @@ function niceName(dir, m) {
   return n;
 }
 
-module.exports = { storeId, unpackCrx, crxUrl, niceName, ID_RE };
+// Sift does not load extensions whose job is to solve or get around CAPTCHAs.
+const CAPTCHA_RE = /captcha|capsolver|2captcha|nopecha|anti-?captcha|recaptcha solver/i;
+function isCaptchaSolver(dir, m) {
+  const text = [m.name, m.short_name, m.description, niceName(dir, m)].map(x => String(x || '')).join(' ');
+  if (CAPTCHA_RE.test(text)) return true;
+  try { const j = JSON.parse(fs.readFileSync(path.join(dir, '_locales', m.default_locale || 'en', 'messages.json'), 'utf8')); return CAPTCHA_RE.test([j.extName, j.extDescription, j.appName, j.appDesc].map(x => x && x.message || '').join(' ')); } catch { return false; }
+}
+
+module.exports = { storeId, unpackCrx, crxUrl, niceName, isCaptchaSolver, ID_RE };
