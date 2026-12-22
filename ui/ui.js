@@ -254,6 +254,7 @@ function settingsHtml() {
     <div class="field"><span>Import the fixed list<small>Links in the correct_url column are pinned to their shows, and later scans leave them alone</small></span><span class="acct"><button data-act="importLinks">Import…</button></span></div>
     <h3>Extensions (advanced)</h3>
     ${(S.extensions || []).map(x => `<div class="field"><span>${esc(x.name || x.path)}${x.version ? ' ' + esc(x.version) : ''}<small>${x.error ? 'Could not load: ' + esc(x.error) : 'Loaded in the DataIQ, Vivid and Shows On Sale windows. Each keeps its own saved settings for it'} · ${esc(x.path)}</small></span><span class="acct">${x.error ? '' : [['dataiq', 'DataIQ'], ['vivid', 'Vivid'], ['sos', 'Shows On Sale']].map(([w, n]) => `<button data-act="extOpt" data-which="${w}" data-path="${esc(x.path)}" title="Open this extension's settings in the ${n} browser">${n} settings</button>`).join(' ')} <button data-act="rmExt" data-path="${esc(x.path)}">Remove</button></span></div>`).join('') || '<div class="hint">None added. Add the folder of an unpacked extension (the one with manifest.json). Sift loads it in its own browser windows. Only part of the Chrome extension system works here.</div>'}
+    <div class="field"><span>Get an extension from the Chrome Web Store<small>Opens the store in its own window. On any extension's page press the blue Add to Sift button. It works in the DataIQ, Vivid and Shows On Sale windows. Windows already open need to be closed and reopened</small></span><span class="acct"><button data-act="openStore">Open store…</button></span></div>
     <div class="field"><span>Add your own extension<small>New ones start working in windows opened after you add them</small></span><span class="acct"><button data-act="addExt">Add folder…</button></span></div>
     <h3>About</h3>
     <div class="field"><span>Sift version ${esc(S.runtime.version)}<small>${esc(S.runtime.updateNote || 'Updates itself from GitHub')}</small></span><span class="acct"><button data-act="checkUpdate">Check for updates</button><button data-act="openLog">Open log</button></span></div>
@@ -361,6 +362,7 @@ document.addEventListener('click', async e => {
     case 'exportLinks': return call('exportLinks');
     case 'importLinks': return call('importLinks');
     case 'addExt': return call('addExtension');
+    case 'openStore': return call('openStore');
     case 'extOpt': return call('extOptions', t.dataset.path, t.dataset.which);
     case 'rmExt': return call('removeExtension', t.dataset.path);
     case 'signin': case 'signout': return call(act, t.dataset.which);

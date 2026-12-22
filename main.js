@@ -6,6 +6,7 @@ const fs = require('fs');
 const zlib = require('zlib');
 const L = require('./lib.js');
 const src = require('./sources.js');
+const { unpackCrx, crxUrl, niceName, ID_RE } = require('./crx.js');
 const updater = require('./update.js');
 const AI = require('./ai.js');
 const WEB = require('./web.js');
@@ -162,7 +163,7 @@ async function loadExt(p) {
   const out = { path: p, name: path.basename(p), version: '', error: '' }, ids = [];
   try {
     const m = JSON.parse(fs.readFileSync(path.join(p, 'manifest.json'), 'utf8'));
-    out.name = String(m.name || out.name).slice(0, 80); out.version = String(m.version || '').slice(0, 20);
+    out.name = String(niceName(p, m) || out.name).slice(0, 80); out.version = String(m.version || '').slice(0, 20);
     for (const w of EXT_SESSIONS) { const s = ses(w), ex = await (s.extensions ? s.extensions.loadExtension(p, { allowFileAccess: true }) : s.loadExtension(p, { allowFileAccess: true })); ids.push([w, ex.id]); }
     extIds.set(p, ids);
   } catch (e) { out.error = String(e.message || e).replace(/\s+/g, ' ').slice(0, 200); log('extension', p, out.error); }
@@ -179,6 +180,58 @@ function extOptions(p, which) {
   const w = new BrowserWindow({ width: 560, height: 760, parent: win || undefined, title: (m.name || 'Extension') + ' settings (' + ({ dataiq: 'DataIQ', vivid: 'Vivid Seats', sos: 'Shows On Sale' })[which] + ')', autoHideMenuBar: true, webPreferences: { partition: PART[which], sandbox: true, contextIsolation: true } });
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   w.loadURL('chrome-extension://' + id[1] + '/' + String(page).replace(/^\/+/, '')).catch(() => {});
+}
+
+/* ---------- adding an extension from the Chrome Web Store ---------- */
+// Electron cannot press the store's own "Add to Chrome" button, so Sift opens the store in a window of its own with an "Add to Sift" button on every extension page.
+// That button downloads the extension straight from Google, unpacks it into Sift's own folder and loads it into the DataIQ, Vivid and Shows On Sale windows.
+const extDir = () => path.join(app.getPath('userData'), 'extensions');
+let storeWin = null;
+async function addFromStore(id) {
+  if (!ID_RE.test(id)) throw new Error('That is not a Chrome Web Store extension.');
+  const dest = path.join(extDir(), id);
+  const old = (S.extensions || []).find(x => x.path === dest);
+  if (old) { await removeExt(dest); }
+  const r = await require('electron').net.fetch(crxUrl(id), { redirect: 'follow' });
+  if (!r.ok) throw new Error('The store would not give out this extension (' + r.status + ').');
+  const buf = Buffer.from(await r.arrayBuffer());
+  if (buf.length > 150e6) throw new Error('The extension is too big.');
+  unpackCrx(buf, dest);
+  S.extensions = S.extensions || [];
+  const x = await loadExt(dest);
+  S.extensions.push(x); save(); push();
+  return x;
+}
+function openStore() {
+  if (storeWin && !storeWin.isDestroyed()) { storeWin.show(); storeWin.focus(); return; }
+  const w = storeWin = new BrowserWindow({ width: 1200, height: 860, parent: win || undefined, title: 'Chrome Web Store (press Add to Sift on an extension)', autoHideMenuBar: true, webPreferences: { partition: 'persist:extstore', sandbox: true, contextIsolation: true } });
+  w.webContents.setUserAgent(UA);
+  w.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) w.loadURL(url).catch(() => {}); return { action: 'deny' }; });
+  w.on('closed', () => { storeWin = null; });
+  const BTN = `(() => { if (window.__siftAdd) return; window.__siftAdd = 1;
+    const b = document.createElement('button'); b.style.cssText = 'position:fixed;right:22px;bottom:22px;z-index:2147483647;padding:12px 20px;font:600 15px system-ui,sans-serif;color:#fff;background:#2563eb;border:0;border-radius:10px;box-shadow:0 4px 16px rgba(0,0,0,.35);cursor:pointer;display:none';
+    document.documentElement.appendChild(b); let busy = false, label = 'Add to Sift';
+    const idNow = () => { const m = location.pathname.split('/').find(x => /^[a-p]{32}$/.test(x)); return m || ''; };
+    b.onclick = () => { const id = idNow(); if (!id || busy) return; busy = true; b.textContent = 'Adding…'; console.log('@@sift-add:' + id); };
+    window.__siftDone = t => { busy = false; label = t; b.textContent = t; setTimeout(() => { label = 'Add to Sift'; }, 6000); };
+    setInterval(() => { const on = !!idNow(); b.style.display = on ? 'block' : 'none'; if (on && !busy) b.textContent = label; }, 500); })();`;
+  w.webContents.on('did-finish-load', () => { w.webContents.executeJavaScript(BTN).catch(() => {}); });
+  w.webContents.on('console-message', async (e, level, message) => {
+    const m = typeof e.message === 'string' ? e.message : message;
+    const k = /^@@sift-add:([a-p]{32})$/.exec(String(m || '')); if (!k || w.isDestroyed()) return;
+    let text;
+    try { const x = await addFromStore(k[1]); text = x.error ? 'Added, but it could not load: ' + x.error.slice(0, 80) : 'Added ' + (x.name || 'extension') + ' ✓'; }
+    catch (err) { log('store add', k[1], err.message); text = 'Could not add: ' + String(err.message || err).slice(0, 90); }
+    if (!w.isDestroyed()) w.webContents.executeJavaScript('window.__siftDone && window.__siftDone(' + JSON.stringify(text) + ')').catch(() => {});
+  });
+  w.loadURL('https://chromewebstore.google.com/').catch(() => {});
+}
+async function removeExt(p) {
+  p = String(p); S.extensions = (S.extensions || []).filter(x => x.path !== p);
+  for (const [w, id] of extIds.get(p) || []) { try { const s = ses(w); await (s.extensions ? s.extensions.removeExtension(id) : s.removeExtension(id)); } catch { /* already gone */ } }
+  extIds.delete(p);
+  if (path.dirname(path.resolve(p)) === path.resolve(extDir())) { try { fs.rmSync(p, { recursive: true, force: true }); } catch { /* in use */ } }
+  save(); push();
 }
 async function loadAllExt() { for (const x of S.extensions || []) Object.assign(x, await loadExt(x.path)); pushRt(); }
 
@@ -1069,11 +1122,8 @@ const actions = {
     S.extensions.push(await loadExt(p)); save(); push();
   },
   extOptions: async (p, which) => { try { extOptions(p, which); } catch (e) { dialog.showMessageBox(win || undefined, { type: 'info', message: e.message }); } },
-  removeExtension: async p => {
-    p = String(p); S.extensions = (S.extensions || []).filter(x => x.path !== p);
-    for (const [w, id] of extIds.get(p) || []) { try { const s = ses(w); await (s.extensions ? s.extensions.removeExtension(id) : s.removeExtension(id)); } catch { /* already gone */ } }
-    extIds.delete(p); save(); push();
-  },
+  removeExtension: p => removeExt(p),
+  openStore: () => openStore(),
   hideArtist: (key, label) => { S.hiddenArtists[String(key)] = String(label).slice(0, 200); save(); push(); },
   unhide: (type, key) => { delete (type === 'artist' ? S.hiddenArtists : S.hiddenShows)[String(key)]; save(); push(); },
   setFace: (id, v) => { v = Number(v); v > 0 ? S.faces[String(id)] = v : delete S.faces[String(id)]; save(); push(); },
