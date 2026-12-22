@@ -23,10 +23,10 @@ if (!app.requestSingleInstanceLock()) { app.quit(); }
 const PART = { dataiq: 'persist:dataiq', vivid: 'persist:vivid', verify: 'persist:verify', sos: 'persist:sos' };
 const DEFAULTS = {
   fee: 3, cushion: 10, minDays: 14, min7: 10, bigName: 5000, hideBig: true, nosport: false,
-  aiOn: true, aiDaily: 150, deepCount: 0, autoPull: 3, allShows: 1, // 0 means every show
+  aiOn: true, aiDaily: 150, deepCount: 0, autoPull: 0, allShows: 1, // 0 means every show
   naOnly: true, everyHours: 24, startWithWindows: false, notify: true, web: 'off', webPort: 8787, webPublic: false
 };
-const NUMERIC = ['fee', 'cushion', 'minDays', 'min7', 'bigName', 'deepCount', 'autoPull', 'aiDaily', 'everyHours'];
+const NUMERIC = ['fee', 'cushion', 'minDays', 'min7', 'bigName', 'aiDaily', 'everyHours'];
 const BOOLEAN = ['naOnly', 'hideBig', 'nosport', 'startWithWindows', 'notify'];
 
 let S = { urlChecks: {}, aiVivid: {}, ai: { day: '', n: 0, found: 0, searches: 0 }, tmapi: { day: '', n: 0, found: 0 }, settings: { ...DEFAULTS }, events: [], details: {}, known: [], venueSites: {}, hiddenArtists: {}, hiddenShows: {}, watch: {}, faces: {}, lastScan: null };
@@ -50,7 +50,7 @@ function loadState() {
   try { o = JSON.parse(fs.readFileSync(stateFile(), 'utf8')); } catch { /* first run */ }
   S = { ...S, ...o };
   S.onsale = S.onsale || { date: '', at: 0, rows: [] }; S.urlChecks = S.urlChecks || {}; S.pins = S.pins || {}; S.aiVivid = S.aiVivid || {}; S.ai = S.ai || { day: '', n: 0, found: 0, searches: 0 }; S.tmapi = S.tmapi || { day: '', n: 0, found: 0 };
-  S.settings = { ...DEFAULTS, ...(o.settings || {}) }; delete S.settings.lists; delete S.settings.salesCount; delete S.settings.linkCount; S.settings.aiOn = true;
+  S.settings = { ...DEFAULTS, ...(o.settings || {}) }; delete S.settings.lists; delete S.settings.salesCount; delete S.settings.linkCount; S.settings.aiOn = true; S.settings.deepCount = 0; S.settings.autoPull = 0;
   // One-time move from the old small limits to "every show" (0).
   // Drop guessed Ticketmaster pages saved by older versions: ids starting with Z are not real page addresses (they give a 404).
   const bad = u => /ticketmaster\.com\/event\/Z/i.test(u || '');
