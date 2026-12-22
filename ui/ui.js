@@ -220,6 +220,14 @@ function webHtml() {
   <div class="field"><span>Master login<small>${w.master ? 'Master username is <b>' + esc(w.master) + '</b>. ' + (w.people || 0) + ' other ' + ((w.people || 0) === 1 ? 'person has' : 'people have') + ' a login. Sign in to the website as master to add or remove people.' : 'Set this first. It is the only login that can add people.'}${msg ? '<br><b style="color:var(--warn,#fbbf24)">' + esc(msg) + '</b>' : ''}</small></span>
     <span class="acct"><input id="wmu" type="text" placeholder="Master username" value="${esc(w.master || '')}" autocomplete="off" spellcheck="false" style="width:140px"><input id="wmp" type="password" placeholder="${w.master ? 'New password' : 'Password (8+)'}" autocomplete="new-password" style="width:140px"><button data-act="webMaster">${w.master ? 'Change' : 'Save'}</button></span></div>`;
 }
+// Redraws the Settings window only when its content really changed, and keeps it scrolled where it was.
+function paintSettings() {
+  const md = $('#modal'), html = settingsHtml();
+  if (md.__h === html && md.firstChild) return;
+  const box = md.querySelector('.dialog'), top = box ? box.scrollTop : 0, wrap = md.scrollTop;
+  md.innerHTML = html; md.__h = html;
+  const nb = md.querySelector('.dialog'); if (nb) nb.scrollTop = top; md.scrollTop = wrap;
+}
 function settingsHtml() {
   const s = S.settings, a = S.runtime.accounts;
   const num_ = (k, label, hint) => `<div class="field"><span>${label}${hint ? `<small>${hint}</small>` : ''}</span><input type="number" min="0" data-set="${k}" value="${s[k]}"></div>`;
@@ -329,7 +337,7 @@ function render() {
   // drawer, settings, footer
   const md = $('#modal');
   md.hidden = !ui.settings;
-  if (ui.settings && !md.contains(document.activeElement)) md.innerHTML = settingsHtml();
+  if (ui.settings && !md.contains(document.activeElement)) paintSettings();
   setHtml($('#foot'), (Object.entries(rt.sources).map(([n, s]) => `<span><i class="dot ${s.state}"></i>${esc(n)}: ${esc(s.note)}</span>`).join('')) +
     (rt.update ? `<span><i class="dot ok"></i>Updating to version ${esc(rt.update)}…</span>` : '') +
     (S.lastScan ? `<span>Last scan ${esc(new Date(S.lastScan).toLocaleString())}</span>` : ''));
@@ -354,7 +362,7 @@ document.addEventListener('click', async e => {
   const ev = id ? S.events.find(x => x.id === id) : null;
   switch (act) {
     case 'scan': case 'stop': case 'refreshOnsale': return call(act);
-    case 'settings': ui.settings = true; $('#modal').innerHTML = settingsHtml(); return render();
+    case 'settings': ui.settings = true; paintSettings(); return render();
     case 'closeSettings': ui.settings = false; return render();
     case 'exportLinks': return call('exportLinks');
     case 'importLinks': return call('importLinks');
@@ -371,21 +379,21 @@ document.addEventListener('click', async e => {
       if (p) p.value = '';
       ui.loginMsg = r === 'ok' ? {} : { [k]: r };
       if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-      $('#modal').innerHTML = settingsHtml(); return render();
+      paintSettings(); return render();
     }
-    case 'saveGeminiKey': { const k = $('#gk'); const r = await call('saveGeminiKey', k && k.value); if (k) k.value = ''; ui.loginMsg = r === 'ok' ? {} : { gemini: r }; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); $('#modal').innerHTML = settingsHtml(); return render(); }
-    case 'forgetGeminiKey': ui.loginMsg = {}; await call('forgetGeminiKey'); $('#modal').innerHTML = settingsHtml(); return render();
-    case 'saveAiKey': { const k = $('#ak'); const r = await call('saveAiKey', k && k.value); if (k) k.value = ''; ui.loginMsg = r === 'ok' ? {} : { anthropic: r }; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); $('#modal').innerHTML = settingsHtml(); return render(); }
-    case 'saveTmKey': { const k = $('#tk'); const r = await call('saveTmKey', k && k.value); if (k) k.value = ''; ui.loginMsg = r === 'ok' ? {} : { tmapi: r }; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); $('#modal').innerHTML = settingsHtml(); return render(); }
-    case 'forgetTmKey': ui.loginMsg = {}; await call('forgetTmKey'); $('#modal').innerHTML = settingsHtml(); return render();
-    case 'webApply': { const r = await call('webSet', $('#wmode').value, $('#wport').value); ui.webMsg = r === 'ok' ? '' : r; $('#modal').innerHTML = settingsHtml(); return render(); }
-    case 'saveHost': { const a = $('#hu'), k = $('#hp'); const r = await call('saveLogin', 'host', a && a.value, k && k.value); if (k) k.value = ''; ui.loginMsg = r === 'ok' ? {} : { host: r }; if (r === 'ok') call('hostNow'); $('#modal').innerHTML = settingsHtml(); return render(); }
-    case 'forgetHost': await call('forgetLogin', 'host'); ui.loginMsg = {}; $('#modal').innerHTML = settingsHtml(); return render();
+    case 'saveGeminiKey': { const k = $('#gk'); const r = await call('saveGeminiKey', k && k.value); if (k) k.value = ''; ui.loginMsg = r === 'ok' ? {} : { gemini: r }; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); paintSettings(); return render(); }
+    case 'forgetGeminiKey': ui.loginMsg = {}; await call('forgetGeminiKey'); paintSettings(); return render();
+    case 'saveAiKey': { const k = $('#ak'); const r = await call('saveAiKey', k && k.value); if (k) k.value = ''; ui.loginMsg = r === 'ok' ? {} : { anthropic: r }; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); paintSettings(); return render(); }
+    case 'saveTmKey': { const k = $('#tk'); const r = await call('saveTmKey', k && k.value); if (k) k.value = ''; ui.loginMsg = r === 'ok' ? {} : { tmapi: r }; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); paintSettings(); return render(); }
+    case 'forgetTmKey': ui.loginMsg = {}; await call('forgetTmKey'); paintSettings(); return render();
+    case 'webApply': { const r = await call('webSet', $('#wmode').value, $('#wport').value); ui.webMsg = r === 'ok' ? '' : r; paintSettings(); return render(); }
+    case 'saveHost': { const a = $('#hu'), k = $('#hp'); const r = await call('saveLogin', 'host', a && a.value, k && k.value); if (k) k.value = ''; ui.loginMsg = r === 'ok' ? {} : { host: r }; if (r === 'ok') call('hostNow'); paintSettings(); return render(); }
+    case 'forgetHost': await call('forgetLogin', 'host'); ui.loginMsg = {}; paintSettings(); return render();
     case 'hostNow': await call('hostNow'); return;
-    case 'webMaster': { const p = $('#wmp'); const r = await call('webMaster', $('#wmu').value, p && p.value); if (p) p.value = ''; ui.webMsg = r === 'ok' ? '' : r; $('#modal').innerHTML = settingsHtml(); return render(); }
-    case 'webPublic': { await call('webPublic', t.dataset.on === '1'); $('#modal').innerHTML = settingsHtml(); return render(); }
+    case 'webMaster': { const p = $('#wmp'); const r = await call('webMaster', $('#wmu').value, p && p.value); if (p) p.value = ''; ui.webMsg = r === 'ok' ? '' : r; paintSettings(); return render(); }
+    case 'webPublic': { await call('webPublic', t.dataset.on === '1'); paintSettings(); return render(); }
     case 'copyPublic': return call('copyPublic');
-    case 'forgetAiKey': ui.loginMsg = {}; await call('forgetAiKey'); $('#modal').innerHTML = settingsHtml(); return render();
+    case 'forgetAiKey': ui.loginMsg = {}; await call('forgetAiKey'); paintSettings(); return render();
     case 'more': ui.limit += 40; return render();
     case 'csv': return call('saveCsv', csvText());
     case 'watch': S.watch[id] ? delete S.watch[id] : S.watch[id] = true; ver++; render(); return call('watch', id);
