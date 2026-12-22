@@ -27,7 +27,7 @@ const DEFAULTS = {
   naOnly: true, everyHours: 24, startWithWindows: false, notify: true, web: 'off', webPort: 8787, webPublic: false
 };
 const NUMERIC = ['fee', 'cushion', 'minDays', 'min7', 'bigName', 'deepCount', 'autoPull', 'aiDaily', 'everyHours'];
-const BOOLEAN = ['naOnly', 'aiOn', 'hideBig', 'nosport', 'startWithWindows', 'notify'];
+const BOOLEAN = ['naOnly', 'hideBig', 'nosport', 'startWithWindows', 'notify'];
 
 let S = { urlChecks: {}, aiVivid: {}, ai: { day: '', n: 0, found: 0, searches: 0 }, tmapi: { day: '', n: 0, found: 0 }, settings: { ...DEFAULTS }, events: [], details: {}, known: [], venueSites: {}, hiddenArtists: {}, hiddenShows: {}, watch: {}, faces: {}, lastScan: null };
 const rt = { active: false, text: '', pct: 0, sources: {}, accounts: { dataiq: 'unknown', sos: 'unknown' }, error: '', busy: {}, tick: 0 };
@@ -50,7 +50,7 @@ function loadState() {
   try { o = JSON.parse(fs.readFileSync(stateFile(), 'utf8')); } catch { /* first run */ }
   S = { ...S, ...o };
   S.onsale = S.onsale || { date: '', at: 0, rows: [] }; S.urlChecks = S.urlChecks || {}; S.pins = S.pins || {}; S.aiVivid = S.aiVivid || {}; S.ai = S.ai || { day: '', n: 0, found: 0, searches: 0 }; S.tmapi = S.tmapi || { day: '', n: 0, found: 0 };
-  S.settings = { ...DEFAULTS, ...(o.settings || {}) }; delete S.settings.lists; delete S.settings.salesCount; delete S.settings.linkCount;
+  S.settings = { ...DEFAULTS, ...(o.settings || {}) }; delete S.settings.lists; delete S.settings.salesCount; delete S.settings.linkCount; S.settings.aiOn = true;
   // One-time move from the old small limits to "every show" (0).
   // Drop guessed Ticketmaster pages saved by older versions: ids starting with Z are not real page addresses (they give a 404).
   const bad = u => /ticketmaster\.com\/event\/Z/i.test(u || '');
@@ -696,7 +696,7 @@ async function verifyTick() {
 
 const aiDay = () => { const t = new Date().toISOString().slice(0, 10); if (S.ai.day !== t) S.ai = { day: t, n: 0, found: 0, searches: 0 }; return S.ai; };
 async function askTick() {
-  if (bg.asking || quitting || !S.settings.aiOn || Date.now() < bg.errorUntil) return;
+  if (bg.asking || quitting || Date.now() < bg.errorUntil) return;
   const creds = readCreds(), gkey = (creds.gemini || {}).p, ckey = (creds.anthropic || {}).p;
   if (!gkey && !ckey) { if (!bg.notified) { bg.notified = true; source('AI helper', 'ok', 'Add a free Gemini key (or a Claude key) in Settings to turn it on'); } return; }
   const st = aiDay(), lim = S.settings.aiDaily;
@@ -1039,7 +1039,7 @@ const actions = {
     try { const c = readCreds(); c.gemini = { u: 'API key', p: key }; writeCreds(c); } catch (e) { return e.message; }
     savedCache = null; bg.notified = false; bg.errorUntil = 0; bg.gemWait = 0; push(); return 'ok';
   },
-  forgetGeminiKey: () => { try { const c = readCreds(); delete c.gemini; writeCreds(c); } catch { /* nothing saved */ } savedCache = null; push(); },
+  forgetGeminiKey: () => { return; try { const c = readCreds(); delete c.gemini; writeCreds(c); } catch { /* nothing saved */ } savedCache = null; push(); },
   saveTmKey: key => {
     key = String(key || '').trim();
     if (!/^[A-Za-z0-9]{24,40}$/.test(key)) return 'That does not look like a Ticketmaster API key (the Consumer Key, about 32 letters and numbers).';
